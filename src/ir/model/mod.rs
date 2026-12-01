@@ -24,6 +24,9 @@ pub struct Context {
     pub regions: Vec<Own<Region>>,
     pub blocks: Vec<Own<Block>>,
     pub values: Vec<Own<Value>>,
+
+    // 当前插入点：手动构建 IR 时，后续 op 默认插到这个 block
+    pub insertion_point: Option<Ref<Block>>,
 }
 
 impl Default for Context {
@@ -44,6 +47,7 @@ impl Context {
             regions: Vec::new(),
             blocks: Vec::new(),
             values: Vec::new(),
+            insertion_point: None,
         };
         context.register_dialect(BuiltinDialect);
         context
@@ -51,6 +55,19 @@ impl Context {
 
     pub fn builtin(&self) -> Ref<Dialect> {
         self.dialect("builtin").expect("builtin dialect is always registered")
+    }
+
+    // 设置当前插入点；之后的 arith/其它手动构造接口会插到这个 block
+    pub fn set_insertion_point(&mut self, block: Ref<Block>) {
+        self.insertion_point = Some(block);
+    }
+
+    pub fn insertion_point(&self) -> Option<Ref<Block>> {
+        self.insertion_point.clone()
+    }
+
+    pub fn clear_insertion_point(&mut self) {
+        self.insertion_point = None;
     }
 }
 

@@ -5,8 +5,8 @@ use std::path::Path;
 use crate::{
     MlirError, MlirResult, Ref,
     ir::{
-        AttrData, Attribute, Context, Dialect, DialectDefine, Location, LocationData, Op, Operation, Region, Type,
-        TypeData, io, lower,
+        AttrData, Attribute, Block, Context, Dialect, DialectDefine, Location, LocationData, Op, Operation, Region,
+        RegionKind, Type, TypeData, io, lower,
     },
 };
 
@@ -40,6 +40,11 @@ pub struct F32Type;
 impl F32Type {
     pub fn new() -> Self {
         Self
+    }
+
+    pub fn create(context: &mut Context) -> Ref<Type> {
+        let builtin = context.builtin();
+        context.register_type(builtin, F32Type)
     }
 }
 
@@ -117,10 +122,20 @@ impl TypeData for IntegerType {
 
 #[derive(Clone)]
 pub struct Module {
-    operation: Ref<Operation>,
+    pub operation: Ref<Operation>,
+    pub body: Ref<Block>,
 }
 
 impl Module {
+    pub fn create(context: &mut Context) -> Self {
+        let operation = context.register_operation("builtin.module", None);
+        let region = context.register_region(operation.clone(), RegionKind::Graph);
+        operation.write().regions.push(region.clone());
+        let block = context.register_block(region.clone());
+        region.write().blocks.push(block.clone());
+        Self { operation, body: block }
+    }
+
     /// 从 generic MLIR 文本解析，并 lower 成 IR
     pub fn parse(context: &mut Context, source: &str) -> MlirResult<Self> {
         let ast = io::read::parse_module(source)?;
@@ -147,7 +162,25 @@ impl Module {
         if name != "builtin.module" {
             return Err(MlirError::InvalidModule(format!("expected `builtin.module`, found `{name}`")));
         }
-        Ok(Self { operation })
+
+        // module 必须有一个 region 和一个 body block
+        let region = {
+            let op = operation.read();
+            op.regions
+                .first()
+                .cloned()
+                .ok_or_else(|| MlirError::InvalidModule("module has no region".to_string()))?
+        };
+        let body = {
+            let region = region.read();
+            region
+                .blocks
+                .first()
+                .cloned()
+                .ok_or_else(|| MlirError::InvalidModule("module has no body block".to_string()))?
+        };
+
+        Ok(Self { operation, body })
     }
 
     pub fn operation(&self) -> Ref<Operation> {
@@ -236,6 +269,10 @@ impl AttrData for IntegerAttr {
     fn eq(&self, other: &dyn AttrData) -> bool {
         (other as &dyn Any).downcast_ref::<Self>().is_some_and(|o| self.value == o.value && self.ty == o.ty)
     }
+
+    fn ty(&self) -> Option<Ref<Type>> {
+        Some(self.ty.clone())
+    }
 }
 
 #[derive(Clone)]
@@ -259,6 +296,10 @@ impl AttrData for FloatAttr {
         (other as &dyn Any)
             .downcast_ref::<Self>()
             .is_some_and(|o| self.value.to_bits() == o.value.to_bits() && self.ty == o.ty)
+    }
+
+    fn ty(&self) -> Option<Ref<Type>> {
+        Some(self.ty.clone())
     }
 }
 
@@ -424,8 +465,8 @@ impl Context {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ir::RegionKind;
     use crate::MlirError;
+    use crate::ir::RegionKind;
 
     const MODULE: &str = r#""builtin.module"() ({
       ^bb0:
@@ -490,12 +531,7 @@ mod tests {
         let context = Context::new();
         let builtin = context.builtin();
 
-        let names: Vec<String> = builtin
-            .read()
-            .types
-            .iter()
-            .map(|ty| ty.read().name())
-            .collect();
+        let names: Vec<String> = builtin.read().types.iter().map(|ty| ty.read().name()).collect();
 
         assert_eq!(names.len(), 5);
         for expected in ["builtin.i8", "builtin.i16", "builtin.i32", "builtin.i64", "builtin.f32"] {
@@ -509,10 +545,7 @@ mod tests {
         let builtin = context.builtin();
 
         let defines = context.opdefines.get(&builtin).expect("builtin op defines");
-        let module_define = defines
-            .iter()
-            .find(|define| define.read().name() == "module")
-            .expect("module op define");
+        let module_define = defines.iter().find(|define| define.read().name() == "module").expect("module op define");
 
         assert!(module_define.read().dialect() == builtin);
     }
@@ -530,8 +563,16 @@ mod tests {
     fn from_operation_checks_module_name() {
         let mut context = Context::new();
 
-        let module_op = context.register_operation("builtin.module", None);
-        assert!(Module::from_operation(module_op).is_ok());
+        let module = Module::create(&mut context);
+        assert!(Module::from_operation(module.operation()).is_ok());
+
+        // 只有名字、没有 region/block 的 op 也不能算 module
+        let bare = context.register_operation("builtin.module", None);
+        match Module::from_operation(bare) {
+            Ok(_) => panic!("expected InvalidModule"),
+            Err(MlirError::InvalidModule(_)) => {}
+            Err(other) => panic!("unexpected error: {other}"),
+        }
 
         let other_op = context.register_operation("test.op", None);
         match Module::from_operation(other_op) {

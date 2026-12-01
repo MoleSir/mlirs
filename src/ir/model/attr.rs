@@ -1,6 +1,6 @@
 use crate::{
     Own, Ref,
-    ir::{Context, Dialect},
+    ir::{Context, Dialect, Type},
 };
 use std::any::Any;
 
@@ -18,6 +18,9 @@ pub struct Attribute {
 pub trait AttrData: Any + Send + Sync {
     fn display(&self) -> String;
     fn eq(&self, other: &dyn AttrData) -> bool;
+    fn ty(&self) -> Option<Ref<Type>> {
+        None
+    }
 }
 
 impl Attribute {
@@ -31,6 +34,10 @@ impl Attribute {
 
     pub fn display(&self) -> String {
         self.data.display()
+    }
+
+    pub fn ty(&self) -> Option<Ref<Type>> {
+        self.data.ty()
     }
 
     pub fn data_ref<T: AttrData>(&self) -> Option<&T> {
