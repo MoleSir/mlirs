@@ -1,0 +1,16 @@
+#[derive(Debug, thiserror::Error)]
+pub enum MlirError {
+    #[error("parse error at {line}:{column}: {message}")]
+    Parse { message: String, line: usize, column: usize },
+
+    #[error("lowering error: {message}")]
+    Lower { message: String },
+
+    #[error("io error: {0}")]
+    Io(#[from] std::io::Error),
+
+    #[error("invalid module: {0}")]
+    InvalidModule(String),
+}
+
+pub type MlirResult<T> = std::result::Result<T, MlirError>;

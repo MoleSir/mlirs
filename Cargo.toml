@@ -1,0 +1,9 @@
+[package]
+name = "mlirs"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+parking_lot = { version = "0.12", features = ["arc_lock"] }
+thiserror = "2.0"
+nom = "6.0"
