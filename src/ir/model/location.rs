@@ -1,11 +1,10 @@
-use crate::{Own, Ref, ir::Context};
 use std::any::Any;
 
 pub struct Location {
     data: Box<dyn LocationData>,
 }
 
-/// Structural equality used by the interning table in `Context::register_location`.
+/// Structural equality used by the interning table in `Context::intern_location`.
 ///
 /// Implementations must:
 /// - return `false` for a different concrete Rust type;
@@ -30,18 +29,24 @@ impl Location {
     }
 }
 
-impl Context {
-    pub fn register_location<T: LocationData>(&mut self, data: T) -> Ref<Location> {
-        for loc in &self.locations {
-            let loc_guard = loc.read();
-            if data.eq(loc_guard.data.as_ref()) {
-                return loc.downgrade();
-            }
-        }
+#[cfg(test)]
+mod tests {
+    use crate::ir::Context;
 
-        let loc = Own::new(Location::new(data));
-        let ret = loc.downgrade();
-        self.locations.push(loc);
-        ret
+    #[test]
+    fn locations_are_interned_and_printed() {
+        let mut ctx = Context::new();
+
+        let u1 = ctx.unknown_loc();
+        let u2 = ctx.unknown_loc();
+        assert!(u1 == u2);
+        assert_eq!(u1.read().display(), "loc(unknown)");
+
+        let f1 = ctx.file_line_col_loc("a.mlir", 1, 2);
+        let f2 = ctx.file_line_col_loc("a.mlir", 1, 2);
+        let f3 = ctx.file_line_col_loc("a.mlir", 2, 2);
+        assert!(f1 == f2);
+        assert!(f1 != f3);
+        assert_eq!(f1.read().display(), "loc(\"a.mlir\":1:2)");
     }
 }

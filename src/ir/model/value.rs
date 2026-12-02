@@ -1,6 +1,6 @@
 use crate::{
-    Own, Ref,
-    ir::{Block, Context, Operation, Type},
+    Ref,
+    ir::{Block, Operation, Type},
 };
 
 pub struct Value {
@@ -24,18 +24,24 @@ impl Value {
     }
 }
 
-impl Context {
-    pub fn register_result_value(&mut self, op: Ref<Operation>, ty: Ref<Type>, result_number: u32) -> Ref<Value> {
-        let val = Own::new(Value::result(op, ty, result_number));
-        let ret = val.downgrade();
-        self.values.push(val);
-        ret
-    }
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ir::{Context, F32Type};
 
-    pub fn register_arg_value(&mut self, block: Ref<Block>, ty: Ref<Type>, result_number: u32) -> Ref<Value> {
-        let val = Own::new(Value::argument(block, ty, result_number));
-        let ret = val.downgrade();
-        self.values.push(val);
-        ret
+    #[test]
+    fn result_value_records_owner_and_number() {
+        let mut ctx = Context::new();
+        let f32_ty = F32Type::create(&mut ctx);
+        let op = ctx.operation_builder("test.op").build();
+
+        let value = Value::result(op.clone(), f32_ty.clone(), 2);
+
+        assert_eq!(value.result_number, 2);
+        assert!(value.ty == f32_ty);
+        match value.owner {
+            ValueOwner::OperationResult(owner) => assert!(owner == op),
+            ValueOwner::BlockArgument(_) => panic!("expected operation result"),
+        }
     }
 }

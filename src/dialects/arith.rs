@@ -28,7 +28,9 @@ macro_rules! define_binary_op {
                 let result_ty = lhs.read().ty.clone();
 
                 let operation = context
-                    .build_operation(Self::NAME, block, location)
+                    .operation_builder(Self::NAME)
+                    .insert_into(block)
+                    .location(location)
                     .operands([lhs, rhs])
                     .result_type(result_ty)
                     .build();
@@ -50,9 +52,7 @@ macro_rules! define_binary_op {
         }
 
         pub fn $fn(context: &mut Context, lhs: Ref<Value>, rhs: Ref<Value>) -> Ref<Value> {
-            let block = context
-                .insertion_point()
-                .expect("no insertion point; create an InsertionPoint first");
+            let block = context.insertion_point().expect("no insertion point; create an InsertionPoint first");
             let location = context.unknown_loc();
             $view::create(context, block, lhs, rhs, location).result()
         }
@@ -83,7 +83,9 @@ macro_rules! define_unary_op {
                 let result_ty = operand.read().ty.clone();
 
                 let operation = context
-                    .build_operation(Self::NAME, block, location)
+                    .operation_builder(Self::NAME)
+                    .insert_into(block)
+                    .location(location)
                     .operand(operand)
                     .result_type(result_ty)
                     .build();
@@ -101,9 +103,7 @@ macro_rules! define_unary_op {
         }
 
         pub fn $fn(context: &mut Context, operand: Ref<Value>) -> Ref<Value> {
-            let block = context
-                .insertion_point()
-                .expect("no insertion point; create an InsertionPoint first");
+            let block = context.insertion_point().expect("no insertion point; create an InsertionPoint first");
             let location = context.unknown_loc();
             $view::create(context, block, operand, location).result()
         }
@@ -145,19 +145,13 @@ define_opview!(ConstantOp);
 impl ConstantOp {
     pub const NAME: &'static str = "arith.constant";
 
-    pub fn create(
-        context: &mut Context,
-        block: Ref<Block>,
-        value: Ref<Attribute>,
-        location: Ref<Location>,
-    ) -> Self {
-        let ty = value
-            .read()
-            .ty()
-            .expect("arith.constant value must be a typed attribute");
+    pub fn create(context: &mut Context, block: Ref<Block>, value: Ref<Attribute>, location: Ref<Location>) -> Self {
+        let ty = value.read().ty().expect("arith.constant value must be a typed attribute");
 
         let operation = context
-            .build_operation(Self::NAME, block, location)
+            .operation_builder(Self::NAME)
+            .insert_into(block)
+            .location(location)
             .attribute("value", value)
             .result_type(ty)
             .build();
@@ -194,7 +188,9 @@ impl SelectOp {
         let result_ty = true_value.read().ty.clone();
 
         let operation = context
-            .build_operation(Self::NAME, block, location)
+            .operation_builder(Self::NAME)
+            .insert_into(block)
+            .location(location)
             .operands([condition, true_value, false_value])
             .result_type(result_ty)
             .build();
@@ -226,32 +222,32 @@ impl DialectDefine for ArithDialect {
         "arith"
     }
 
-    fn register_types(&self, _dialect: Ref<Dialect>, _context: &mut Context) {}
+    fn initialize_types(&self, _dialect: Ref<Dialect>, _context: &mut Context) {}
 
-    fn register_opdefines(&self, dialect: Ref<Dialect>, context: &mut Context) {
-        context.register_opdefines(dialect.clone(), AddFOpDef);
-        context.register_opdefines(dialect.clone(), SubFOpDef);
-        context.register_opdefines(dialect.clone(), MulFOpDef);
-        context.register_opdefines(dialect.clone(), DivFOpDef);
-        context.register_opdefines(dialect.clone(), RemFOpDef);
+    fn initialize_op_defines(&self, dialect: Ref<Dialect>, context: &mut Context) {
+        context.register_op_define(dialect.clone(), AddFOpDef);
+        context.register_op_define(dialect.clone(), SubFOpDef);
+        context.register_op_define(dialect.clone(), MulFOpDef);
+        context.register_op_define(dialect.clone(), DivFOpDef);
+        context.register_op_define(dialect.clone(), RemFOpDef);
 
-        context.register_opdefines(dialect.clone(), AddIOpDef);
-        context.register_opdefines(dialect.clone(), SubIOpDef);
-        context.register_opdefines(dialect.clone(), MulIOpDef);
-        context.register_opdefines(dialect.clone(), DivSIOpDef);
-        context.register_opdefines(dialect.clone(), DivUIOpDef);
-        context.register_opdefines(dialect.clone(), RemSIOpDef);
-        context.register_opdefines(dialect.clone(), RemUIOpDef);
-        context.register_opdefines(dialect.clone(), AndIOpDef);
-        context.register_opdefines(dialect.clone(), OrIOpDef);
-        context.register_opdefines(dialect.clone(), XOrIOpDef);
-        context.register_opdefines(dialect.clone(), ShLIOpDef);
-        context.register_opdefines(dialect.clone(), ShRSIOpDef);
-        context.register_opdefines(dialect.clone(), ShRUIOpDef);
+        context.register_op_define(dialect.clone(), AddIOpDef);
+        context.register_op_define(dialect.clone(), SubIOpDef);
+        context.register_op_define(dialect.clone(), MulIOpDef);
+        context.register_op_define(dialect.clone(), DivSIOpDef);
+        context.register_op_define(dialect.clone(), DivUIOpDef);
+        context.register_op_define(dialect.clone(), RemSIOpDef);
+        context.register_op_define(dialect.clone(), RemUIOpDef);
+        context.register_op_define(dialect.clone(), AndIOpDef);
+        context.register_op_define(dialect.clone(), OrIOpDef);
+        context.register_op_define(dialect.clone(), XOrIOpDef);
+        context.register_op_define(dialect.clone(), ShLIOpDef);
+        context.register_op_define(dialect.clone(), ShRSIOpDef);
+        context.register_op_define(dialect.clone(), ShRUIOpDef);
 
-        context.register_opdefines(dialect.clone(), NegFOpDef);
-        context.register_opdefines(dialect.clone(), SelectOpDef);
-        context.register_opdefines(dialect, ConstantOpDef);
+        context.register_op_define(dialect.clone(), NegFOpDef);
+        context.register_op_define(dialect.clone(), SelectOpDef);
+        context.register_op_define(dialect, ConstantOpDef);
     }
 }
 
@@ -290,9 +286,7 @@ impl ConstantValue for bool {
 }
 
 pub fn constant_attr(context: &mut Context, value: Ref<Attribute>) -> Ref<Value> {
-    let block = context
-        .insertion_point()
-        .expect("no insertion point; create an InsertionPoint first");
+    let block = context.insertion_point().expect("no insertion point; create an InsertionPoint first");
     let location = context.unknown_loc();
     ConstantOp::create(context, block, value, location).result()
 }
@@ -308,9 +302,7 @@ pub fn select(
     true_value: Ref<Value>,
     false_value: Ref<Value>,
 ) -> Ref<Value> {
-    let block = context
-        .insertion_point()
-        .expect("no insertion point; create an InsertionPoint first");
+    let block = context.insertion_point().expect("no insertion point; create an InsertionPoint first");
     let location = context.unknown_loc();
     SelectOp::create(context, block, condition, true_value, false_value, location).result()
 }
@@ -367,7 +359,7 @@ mod tests {
         inerstion_point!(context, module.body.clone());
 
         let builtin = context.builtin();
-        let i32_ty = context.register_type(builtin, IntegerType::I32);
+        let i32_ty = context.intern_type(builtin, IntegerType::I32);
 
         let a = constant(&mut context, i32_ty.clone(), 42i64);
         let b = constant(&mut context, i32_ty, -7i32);
@@ -390,7 +382,7 @@ mod tests {
         inerstion_point!(context, module.body.clone());
 
         let builtin = context.builtin();
-        let i32_ty = context.register_type(builtin, IntegerType::I32);
+        let i32_ty = context.intern_type(builtin, IntegerType::I32);
         let attr = context.integer_attr(7, i32_ty.clone());
 
         let value = constant_attr(&mut context, attr);
@@ -426,10 +418,7 @@ mod tests {
 
         let ops = module.body.read().operations.clone();
         let names: Vec<String> = ops[2..].iter().map(|op| op.read().name.clone()).collect();
-        assert_eq!(
-            names,
-            vec!["arith.subf", "arith.mulf", "arith.divf", "arith.remf", "arith.negf"]
-        );
+        assert_eq!(names, vec!["arith.subf", "arith.mulf", "arith.divf", "arith.remf", "arith.negf"]);
     }
 
     #[test]
@@ -441,7 +430,7 @@ mod tests {
         inerstion_point!(context, module.body.clone());
 
         let builtin = context.builtin();
-        let i32_ty = context.register_type(builtin, IntegerType::I32);
+        let i32_ty = context.intern_type(builtin, IntegerType::I32);
         let a = constant(&mut context, i32_ty.clone(), 24i64);
         let b = constant(&mut context, i32_ty, 3i64);
 
@@ -497,7 +486,7 @@ mod tests {
         inerstion_point!(context, module.body.clone());
 
         let builtin = context.builtin();
-        let i1_ty = context.register_type(builtin.clone(), IntegerType::new_signless(1));
+        let i1_ty = context.intern_type(builtin.clone(), IntegerType::new_signless(1));
         let f32_ty = F32Type::create(&mut context);
 
         let condition = constant(&mut context, i1_ty, 1i64);
@@ -526,9 +515,8 @@ mod tests {
         let names: Vec<&'static str> = defines.iter().map(|define| define.read().name()).collect();
 
         for expected in [
-            "constant", "select", "addf", "subf", "mulf", "divf", "remf", "negf", "addi",
-            "subi", "muli", "divsi", "divui", "remsi", "remui", "andi", "ori", "xori", "shli",
-            "shrsi", "shrui",
+            "constant", "select", "addf", "subf", "mulf", "divf", "remf", "negf", "addi", "subi", "muli", "divsi",
+            "divui", "remsi", "remui", "andi", "ori", "xori", "shli", "shrsi", "shrui",
         ] {
             assert!(names.contains(&expected), "missing {expected}: {names:?}");
         }

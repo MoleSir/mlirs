@@ -1,7 +1,4 @@
-use crate::{
-    Own, Ref,
-    ir::{Context, Dialect},
-};
+use crate::{Ref, ir::Dialect};
 use std::any::Any;
 
 pub struct Type {
@@ -9,7 +6,7 @@ pub struct Type {
     data: Box<dyn TypeData>,
 }
 
-/// Structural equality used by the interning table in `Context::register_type`.
+/// Structural equality used by the interning table in `Context::intern_type`.
 ///
 /// Implementations must:
 /// - return `false` for a different concrete Rust type;
@@ -40,23 +37,59 @@ impl Type {
     pub fn data_ref<T: TypeData>(&self) -> Option<&T> {
         (&*self.data as &dyn Any).downcast_ref()
     }
+
+    pub fn eq(&self, other: &Type) -> bool {
+        self.data.eq(other.data.as_ref())
+    }
 }
 
-impl Context {
-    pub fn register_type<T: TypeData>(&mut self, dialect: Ref<Dialect>, data: T) -> Ref<Type> {
-        let types = self.types.entry(dialect.clone()).or_default();
-        for ty in types.iter() {
-            let ty_guard = ty.read();
-            if data.eq(ty_guard.data.as_ref()) {
-                return ty.downgrade();
-            }
-        }
+#[cfg(test)]
+mod tests {
+    use crate::ir::{Context, F32Type, IntegerType, Signedness};
 
-        let ty = Own::new(Type::new(dialect.clone(), data));
-        let ret = ty.downgrade();
-        dialect.write().add_type(ret.clone());
-        types.push(ty);
+    #[test]
+    fn same_type_params_are_interned() {
+        let mut ctx = Context::new();
+        let builtin = ctx.dialect("builtin").unwrap();
 
-        ret
+        let i32a = ctx.intern_type(builtin.clone(), IntegerType::I32);
+        let i32b = ctx.intern_type(builtin.clone(), IntegerType::I32);
+        let i64 = ctx.intern_type(builtin.clone(), IntegerType::I64);
+        let f32 = ctx.intern_type(builtin, F32Type::new());
+
+        assert!(i32a == i32b);
+        assert!(i32a != i64);
+        assert!(f32 != i32a);
+        assert_eq!(i32a.read().name(), "builtin.i32");
+    }
+
+    #[test]
+    fn integer_signedness_is_part_of_identity() {
+        let mut ctx = Context::new();
+        let builtin = ctx.dialect("builtin").unwrap();
+
+        let i32 = ctx.intern_type(builtin.clone(), IntegerType::I32);
+        let si32 = ctx.intern_type(builtin.clone(), IntegerType::SI32);
+        let ui32 = ctx.intern_type(builtin, IntegerType::UI32);
+
+        assert!(i32 != si32);
+        assert!(i32 != ui32);
+        assert!(si32 != ui32);
+        assert_eq!(i32.read().name(), "builtin.i32");
+        assert_eq!(si32.read().name(), "builtin.si32");
+        assert_eq!(ui32.read().name(), "builtin.ui32");
+    }
+
+    #[test]
+    fn typed_payload_can_be_recovered() {
+        let mut ctx = Context::new();
+        let builtin = ctx.dialect("builtin").unwrap();
+        let i13 = ctx.intern_type(builtin.clone(), IntegerType::new_signed(13));
+
+        let ty = i13.read();
+        assert!(ty.dialect() == builtin);
+        let data = ty.data_ref::<IntegerType>().expect("payload type");
+        assert_eq!(data.bits, 13);
+        assert_eq!(data.signedness, Signedness::Signed);
     }
 }

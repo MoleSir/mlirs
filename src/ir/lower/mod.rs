@@ -84,7 +84,7 @@ impl<'a> Lowerer<'a> {
         let names = bind_result_names(&ast.results, result_types.len())?;
         for (index, ty) in result_types.into_iter().enumerate() {
             // 注册一个 value：属于当前 op，属于 ty 类型，编号为 index
-            let value = self.context.register_result_value(op.clone(), ty, index as u32);
+            let value = self.context.alloc_result_value(op.clone(), ty, index as u32);
             // 同时给 op 插入这个 value 作为 result
             op.write().results.push(value.clone());
             if let Some(name) = &names[index] {
@@ -116,7 +116,7 @@ impl<'a> Lowerer<'a> {
         let kind = if owner.read().name == "builtin.module" { RegionKind::Graph } else { RegionKind::SSAConfig };
 
         // 新建 region 对象插入 context，并挂到 owner op 上
-        let region = self.context.register_region(owner.clone(), kind);
+        let region = self.context.alloc_region(owner.clone(), kind);
         owner.write().regions.push(region.clone());
 
         // 第一遍：先建好所有 block、block arguments 和 label map
@@ -127,7 +127,7 @@ impl<'a> Lowerer<'a> {
 
         for block_ast in &region_ast.blocks {
             // 对 region ast 的 block 新建一个 block 对象，并挂到 region 下
-            let block = self.context.register_block(region.clone());
+            let block = self.context.alloc_block(region.clone());
             region.write().blocks.push(block.clone());
 
             // 新建每个 block 的 scope，构造 block 的 arguments
@@ -135,7 +135,7 @@ impl<'a> Lowerer<'a> {
             for (index, arg) in block_ast.arguments.iter().enumerate() {
                 // 为 block 插入 argument value
                 let ty = self.lower_type(arg.ty)?;
-                let value = self.context.register_arg_value(block.clone(), ty, index as u32);
+                let value = self.context.alloc_arg_value(block.clone(), ty, index as u32);
                 block.write().arguments.push(value.clone());
                 scope.insert(arg.name.to_string(), value);
             }
@@ -176,19 +176,19 @@ impl<'a> Lowerer<'a> {
         let builtin = self.context.builtin();
 
         if raw == "f32" {
-            return Ok(self.context.register_type(builtin, F32Type));
+            return Ok(self.context.intern_type(builtin, F32Type));
         }
 
         if let Some(bits) = raw.strip_prefix("si").and_then(parse_u32) {
-            return Ok(self.context.register_type(builtin, IntegerType::new_signed(bits)));
+            return Ok(self.context.intern_type(builtin, IntegerType::new_signed(bits)));
         }
 
         if let Some(bits) = raw.strip_prefix("ui").and_then(parse_u32) {
-            return Ok(self.context.register_type(builtin, IntegerType::new_unsigned(bits)));
+            return Ok(self.context.intern_type(builtin, IntegerType::new_unsigned(bits)));
         }
 
         if let Some(bits) = raw.strip_prefix('i').and_then(parse_u32) {
-            return Ok(self.context.register_type(builtin, IntegerType::new_signless(bits)));
+            return Ok(self.context.intern_type(builtin, IntegerType::new_signless(bits)));
         }
 
         Err(LowerError::UnsupportedType(raw.to_string()).into())

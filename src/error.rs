@@ -11,6 +11,9 @@ pub enum MlirError {
 
     #[error("invalid module: {0}")]
     InvalidModule(String),
+
+    #[error("dialect {0} happens error: {1}")]
+    Dialect(&'static str, String),
 }
 
 pub type MlirResult<T> = std::result::Result<T, MlirError>;

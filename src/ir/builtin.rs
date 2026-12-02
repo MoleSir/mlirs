@@ -17,16 +17,16 @@ impl DialectDefine for BuiltinDialect {
         "builtin"
     }
 
-    fn register_types(&self, dialect: Ref<Dialect>, context: &mut Context) {
-        context.register_type(dialect.clone(), F32Type);
-        context.register_type(dialect.clone(), IntegerType::I8);
-        context.register_type(dialect.clone(), IntegerType::I16);
-        context.register_type(dialect.clone(), IntegerType::I32);
-        context.register_type(dialect.clone(), IntegerType::I64);
+    fn initialize_types(&self, dialect: Ref<Dialect>, context: &mut Context) {
+        context.intern_type(dialect.clone(), F32Type);
+        context.intern_type(dialect.clone(), IntegerType::I8);
+        context.intern_type(dialect.clone(), IntegerType::I16);
+        context.intern_type(dialect.clone(), IntegerType::I32);
+        context.intern_type(dialect.clone(), IntegerType::I64);
     }
 
-    fn register_opdefines(&self, dialect: Ref<Dialect>, context: &mut Context) {
-        context.register_opdefines(dialect.clone(), ModuleOp);
+    fn initialize_op_defines(&self, dialect: Ref<Dialect>, context: &mut Context) {
+        context.register_op_define(dialect.clone(), ModuleOp);
     }
 }
 
@@ -44,7 +44,7 @@ impl F32Type {
 
     pub fn create(context: &mut Context) -> Ref<Type> {
         let builtin = context.builtin();
-        context.register_type(builtin, F32Type)
+        context.intern_type(builtin, F32Type)
     }
 }
 
@@ -116,6 +116,62 @@ impl TypeData for IntegerType {
     }
 }
 
+pub struct FunctionType {
+    pub inputs: Vec<Ref<Type>>,
+    pub outputs: Vec<Ref<Type>>,
+}
+
+impl FunctionType {
+    pub(crate) fn new(inputs: impl Into<Vec<Ref<Type>>>, outputs: impl Into<Vec<Ref<Type>>>) -> Self {
+        Self { inputs: inputs.into(), outputs: outputs.into() }
+    }
+
+    pub fn create(
+        context: &mut Context,
+        inputs: impl Into<Vec<Ref<Type>>>,
+        outputs: impl Into<Vec<Ref<Type>>>,
+    ) -> Ref<Type> {
+        let builtin = context.builtin();
+        context.intern_type(builtin, FunctionType::new(inputs, outputs))
+    }
+}
+
+impl TypeData for FunctionType {
+    fn display(&self) -> String {
+        format!("({}) -> ({})", format_types(&self.inputs), format_types(&self.outputs))
+    }
+
+    fn eq(&self, other: &dyn TypeData) -> bool {
+        match (other as &dyn Any).downcast_ref::<Self>() {
+            Some(other) => eq_types(&self.inputs, &other.inputs) && eq_types(&self.outputs, &other.outputs),
+            None => false,
+        }
+    }
+}
+
+fn eq_types(type_lst1: &[Ref<Type>], type_lst2: &[Ref<Type>]) -> bool {
+    if type_lst1.len() != type_lst2.len() {
+        return false;
+    }
+    for (ty1, ty2) in type_lst1.iter().zip(type_lst2.iter()) {
+        if !ty1.read().eq(&ty2.read()) {
+            return false;
+        }
+    }
+    true
+}
+
+fn format_types(types: &[Ref<Type>]) -> String {
+    let mut res = String::new();
+    for (i, ty) in types.iter().enumerate() {
+        if i != 0 {
+            res.push_str(", ");
+        }
+        res.push_str(&ty.read().display());
+    }
+    res
+}
+
 //==========================================================================//
 // Builtin Op
 //==========================================================================//
@@ -128,12 +184,11 @@ pub struct Module {
 
 impl Module {
     pub fn create(context: &mut Context) -> Self {
-        let operation = context.register_operation("builtin.module", None);
-        let region = context.register_region(operation.clone(), RegionKind::Graph);
-        operation.write().regions.push(region.clone());
-        let block = context.register_block(region.clone());
-        region.write().blocks.push(block.clone());
-        Self { operation, body: block }
+        let mut builder = context.operation_builder("builtin.module");
+        let region = builder.add_region(RegionKind::Graph);
+        let body = builder.add_block(region);
+        let operation = builder.build();
+        Self { operation, body }
     }
 
     /// 从 generic MLIR 文本解析，并 lower 成 IR
@@ -415,50 +470,50 @@ impl LocationData for FileLineColLoc {
 impl Context {
     pub fn unit_attr(&mut self) -> Ref<Attribute> {
         let builtin = self.builtin();
-        self.register_attr(builtin, UnitAttr)
+        self.intern_attr(builtin, UnitAttr)
     }
 
     pub fn bool_attr(&mut self, value: bool) -> Ref<Attribute> {
         let builtin = self.builtin();
-        self.register_attr(builtin, BoolAttr::new(value))
+        self.intern_attr(builtin, BoolAttr::new(value))
     }
 
     pub fn integer_attr(&mut self, value: i64, ty: Ref<Type>) -> Ref<Attribute> {
         let builtin = self.builtin();
-        self.register_attr(builtin, IntegerAttr::new(value, ty))
+        self.intern_attr(builtin, IntegerAttr::new(value, ty))
     }
 
     pub fn float_attr(&mut self, value: f64, ty: Ref<Type>) -> Ref<Attribute> {
         let builtin = self.builtin();
-        self.register_attr(builtin, FloatAttr::new(value, ty))
+        self.intern_attr(builtin, FloatAttr::new(value, ty))
     }
 
     pub fn string_attr(&mut self, value: impl Into<String>) -> Ref<Attribute> {
         let builtin = self.builtin();
-        self.register_attr(builtin, StringAttr { value: value.into() })
+        self.intern_attr(builtin, StringAttr { value: value.into() })
     }
 
     pub fn type_attr(&mut self, ty: Ref<Type>) -> Ref<Attribute> {
         let builtin = self.builtin();
-        self.register_attr(builtin, TypeAttr { ty })
+        self.intern_attr(builtin, TypeAttr { ty })
     }
 
     pub fn array_attr(&mut self, values: Vec<Ref<Attribute>>) -> Ref<Attribute> {
         let builtin = self.builtin();
-        self.register_attr(builtin, ArrayAttr { values })
+        self.intern_attr(builtin, ArrayAttr { values })
     }
 
     pub fn dictionary_attr(&mut self, values: BTreeMap<String, Ref<Attribute>>) -> Ref<Attribute> {
         let builtin = self.builtin();
-        self.register_attr(builtin, DictionaryAttr { values })
+        self.intern_attr(builtin, DictionaryAttr { values })
     }
 
     pub fn unknown_loc(&mut self) -> Ref<Location> {
-        self.register_location(UnknownLoc)
+        self.intern_location(UnknownLoc)
     }
 
     pub fn file_line_col_loc(&mut self, file: impl Into<String>, line: u32, col: u32) -> Ref<Location> {
-        self.register_location(FileLineColLoc::new(file, line, col))
+        self.intern_location(FileLineColLoc::new(file, line, col))
     }
 }
 
@@ -567,14 +622,14 @@ mod tests {
         assert!(Module::from_operation(module.operation()).is_ok());
 
         // 只有名字、没有 region/block 的 op 也不能算 module
-        let bare = context.register_operation("builtin.module", None);
+        let bare = context.operation_builder("builtin.module").build();
         match Module::from_operation(bare) {
             Ok(_) => panic!("expected InvalidModule"),
             Err(MlirError::InvalidModule(_)) => {}
             Err(other) => panic!("unexpected error: {other}"),
         }
 
-        let other_op = context.register_operation("test.op", None);
+        let other_op = context.operation_builder("test.op").build();
         match Module::from_operation(other_op) {
             Ok(_) => panic!("expected InvalidModule"),
             Err(MlirError::InvalidModule(_)) => {}

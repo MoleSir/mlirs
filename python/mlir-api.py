@@ -12,6 +12,9 @@ with Context(), Location.unknown():
         @func.FuncOp.from_py_func(f32, f32)
         def add(a, b):
             return arith.addf(a, b)
+        
+        arith.addf()
+        arith.AddFOp()
 
     print(module)
 
