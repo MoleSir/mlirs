@@ -53,8 +53,8 @@ mod tests {
     #[test]
     fn unit_attr_is_interned() {
         let mut ctx = Context::new();
-        let a = ctx.unit_attr();
-        let b = ctx.unit_attr();
+        let a = ctx.attr_unit();
+        let b = ctx.attr_unit();
         assert!(a == b);
         assert_eq!(a.read().display(), "unit");
     }
@@ -62,8 +62,8 @@ mod tests {
     #[test]
     fn bool_attrs_are_distinct() {
         let mut ctx = Context::new();
-        let t = ctx.bool_attr(true);
-        let f = ctx.bool_attr(false);
+        let t = ctx.attr_bool(true);
+        let f = ctx.attr_bool(false);
         assert!(t != f);
         assert_eq!(t.read().display(), "true");
         assert_eq!(f.read().display(), "false");
@@ -76,10 +76,10 @@ mod tests {
         let i32_ty = ctx.intern_type(builtin.clone(), IntegerType::I32);
         let si32_ty = ctx.intern_type(builtin, IntegerType::SI32);
 
-        let a = ctx.integer_attr(42, i32_ty.clone());
-        let b = ctx.integer_attr(42, i32_ty.clone());
-        let c = ctx.integer_attr(43, i32_ty);
-        let d = ctx.integer_attr(42, si32_ty);
+        let a = ctx.attr_integer(42, i32_ty.clone());
+        let b = ctx.attr_integer(42, i32_ty.clone());
+        let c = ctx.attr_integer(43, i32_ty);
+        let d = ctx.attr_integer(42, si32_ty);
 
         assert!(a == b);
         assert!(a != c);
@@ -98,9 +98,9 @@ mod tests {
         let builtin = ctx.builtin();
         let f32_ty = ctx.intern_type(builtin, F32Type::new());
 
-        let a = ctx.float_attr(1.5, f32_ty.clone());
-        let b = ctx.float_attr(1.5, f32_ty.clone());
-        let c = ctx.float_attr(2.5, f32_ty);
+        let a = ctx.attr_float(1.5, f32_ty.clone());
+        let b = ctx.attr_float(1.5, f32_ty.clone());
+        let c = ctx.attr_float(2.5, f32_ty);
 
         assert!(a == b);
         assert!(a != c);
@@ -113,20 +113,20 @@ mod tests {
         let builtin = ctx.builtin();
         let i32_ty = ctx.intern_type(builtin, IntegerType::I32);
 
-        let s = ctx.string_attr("hi");
-        let ty = ctx.type_attr(i32_ty);
+        let s = ctx.attr_string("hi");
+        let ty = ctx.attr_type(i32_ty);
         assert_eq!(s.read().display(), "\"hi\"");
         assert_eq!(ty.read().display(), "i32");
 
-        let unit = ctx.unit_attr();
-        let flag = ctx.bool_attr(true);
-        let arr = ctx.array_attr(vec![unit.clone(), flag.clone()]);
+        let unit = ctx.attr_unit();
+        let flag = ctx.attr_bool(true);
+        let arr = ctx.attr_array(vec![unit.clone(), flag.clone()]);
         assert_eq!(arr.read().display(), "[unit, true]");
 
         let mut map = BTreeMap::new();
         map.insert("flag".to_string(), flag);
         map.insert("unit".to_string(), unit);
-        let dict = ctx.dictionary_attr(map);
+        let dict = ctx.attr_dictionary(map);
         assert_eq!(dict.read().display(), "{flag = true, unit = unit}");
     }
 }

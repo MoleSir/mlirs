@@ -50,10 +50,8 @@ impl Printer {
     }
 
     fn write_operation_data(&mut self, operation: &Operation, output: &mut String, indent: usize) {
-        let input_types: Vec<Ref<Type>> =
-            operation.operands.iter().map(|value| value.read().ty.clone()).collect();
-        let result_types: Vec<Ref<Type>> =
-            operation.results.iter().map(|value| value.read().ty.clone()).collect();
+        let input_types: Vec<Ref<Type>> = operation.operands.iter().map(|value| value.read().ty.clone()).collect();
+        let result_types: Vec<Ref<Type>> = operation.results.iter().map(|value| value.read().ty.clone()).collect();
 
         push_indent(output, indent);
         output.push_str(&self.result_binding(&operation.results));

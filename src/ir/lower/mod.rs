@@ -211,16 +211,26 @@ impl<'a> Lowerer<'a> {
 
         // 先处理几个没有参数的关键字属性
         match raw {
-            "unit" => return Ok(self.context.unit_attr()),
-            "true" => return Ok(self.context.bool_attr(true)),
-            "false" => return Ok(self.context.bool_attr(false)),
+            "unit" => return Ok(self.context.attr_unit()),
+            "true" => return Ok(self.context.attr_bool(true)),
+            "false" => return Ok(self.context.attr_bool(false)),
             _ => {}
+        }
+
+        // 符号引用属性，如 @foo
+        if let Some(name) = raw.strip_prefix('@') {
+            let valid =
+                !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.' || c == '$');
+            if !valid {
+                return Err(LowerError::InvalidAttribute(raw.to_string()).into());
+            }
+            return Ok(self.context.attr_flat_symbol_ref(name));
         }
 
         // 字符串属性，如 "hello"
         if raw.starts_with('"') {
             let value = parse_string_literal(raw).ok_or_else(|| LowerError::InvalidAttribute(raw.to_string()))?;
-            return Ok(self.context.string_attr(value));
+            return Ok(self.context.attr_string(value));
         }
 
         // 数组属性，如 [unit, true]
@@ -231,7 +241,7 @@ impl<'a> Lowerer<'a> {
                     values.push(self.lower_attribute(item)?);
                 }
             }
-            return Ok(self.context.array_attr(values));
+            return Ok(self.context.attr_array(values));
         }
 
         // 字典属性，如 {flag = true, n = 42 : i32}
@@ -252,7 +262,7 @@ impl<'a> Lowerer<'a> {
                     return Err(LowerError::DuplicateAttribute(name.to_string()).into());
                 }
             }
-            return Ok(self.context.dictionary_attr(values));
+            return Ok(self.context.attr_dictionary(values));
         }
 
         // 带类型的数值属性，如 42 : i32 或 1.5 : f32
@@ -261,17 +271,17 @@ impl<'a> Lowerer<'a> {
             let ty = self.lower_type(ty.trim())?;
 
             if let Ok(value) = value.parse::<i64>() {
-                return Ok(self.context.integer_attr(value, ty));
+                return Ok(self.context.attr_integer(value, ty));
             }
             if let Ok(value) = value.parse::<f64>() {
-                return Ok(self.context.float_attr(value, ty));
+                return Ok(self.context.attr_float(value, ty));
             }
             return Err(LowerError::InvalidAttribute(raw.to_string()).into());
         }
 
         // 裸类型是 TypeAttr，例如 i32
         if let Ok(ty) = self.lower_type(raw) {
-            return Ok(self.context.type_attr(ty));
+            return Ok(self.context.attr_type(ty));
         }
 
         // 其它属性（#alias、#dialect...）暂不支持

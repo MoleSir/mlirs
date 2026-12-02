@@ -17,6 +17,18 @@ pub enum MlirError {
 
     #[error("no insertion point")]
     NoInsertionPoint,
+
+    #[error("attr {0} not found in operation")]
+    AttrNotFound(String),
+
+    #[error("attr {0} has unexpected type, expected {1}")]
+    AttrTypeMismatch(String, &'static str),
+
+    #[error("region {0} not found in operation")]
+    RegionNotFound(usize),
+
+    #[error("block {0} not found in region")]
+    BlockNotFound(usize),
 }
 
 pub type MlirResult<T> = std::result::Result<T, MlirError>;

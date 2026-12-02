@@ -252,6 +252,29 @@ impl Op for YieldOp {
     }
 }
 
+pub fn if_op(
+    context: &mut Context,
+    condition: Ref<Value>,
+    result_types: impl IntoIterator<Item = Ref<Type>>,
+    has_else: bool,
+) -> MlirResult<IfOp> {
+    <IfOp as Op>::create(context, (condition, result_types.into_iter().collect(), has_else), ())
+}
+
+pub fn for_op(
+    context: &mut Context,
+    lower: Ref<Value>,
+    upper: Ref<Value>,
+    step: Ref<Value>,
+    init_args: impl IntoIterator<Item = Ref<Value>>,
+) -> MlirResult<ForOp> {
+    <ForOp as Op>::create(context, (lower, upper, step, init_args.into_iter().collect()), ())
+}
+
+pub fn yield_(context: &mut Context, values: impl IntoIterator<Item = Ref<Value>>) -> MlirResult<YieldOp> {
+    <YieldOp as Op>::create(context, values.into_iter().collect(), ())
+}
+
 // ====================================================================================== //
 //               Error
 // ====================================================================================== //
@@ -331,18 +354,18 @@ mod tests {
             let a = arith::constant(&mut context, f32_ty.clone(), 1.0).expect("constant");
             let b = arith::constant(&mut context, f32_ty.clone(), 31.0).expect("constant");
             let cond = arith::cmpf(&mut context, CmpFPredicate::OGT, a.clone(), b.clone()).expect("cmpf");
-            let if_op = scf::IfOp::create(&mut context, (cond.clone(), vec![f32_ty.clone()], true), ()).expect("if");
+            let if_op = scf::if_op(&mut context, cond.clone(), [f32_ty.clone()], true).expect("if");
 
             {
                 insertion_point!(context, if_op.then_block.clone());
                 let c = arith::addf(&mut context, a.clone(), b.clone()).expect("addf");
-                scf::YieldOp::create(&mut context, vec![c], ()).expect("then yield");
+                scf::yield_(&mut context, [c]).expect("then yield");
             }
 
             {
                 insertion_point!(context, if_op.else_block.clone().expect("else block"));
                 let c = arith::subf(&mut context, a.clone(), b.clone()).expect("subf");
-                scf::YieldOp::create(&mut context, vec![c], ()).expect("else yield");
+                scf::yield_(&mut context, [c]).expect("else yield");
             }
 
             assert!(if_op.condition == cond);
@@ -391,14 +414,14 @@ mod tests {
         let init = arith::constant(&mut context, i32_ty.clone(), 0i64).expect("constant");
 
         let loop_op =
-            scf::ForOp::create(&mut context, (lower.clone(), upper.clone(), step.clone(), vec![init.clone()]), ())
-                .expect("for");
+            scf::for_op(&mut context, lower.clone(), upper.clone(), step.clone(), [init.clone()]).expect("for");
 
         {
             insertion_point!(context, loop_op.body.clone());
-            let next = arith::addi(&mut context, loop_op.induction_variable.clone(), loop_op.inner_iter_args[0].clone())
-                .expect("addi");
-            scf::YieldOp::create(&mut context, vec![next], ()).expect("for yield");
+            let next =
+                arith::addi(&mut context, loop_op.induction_variable.clone(), loop_op.inner_iter_args[0].clone())
+                    .expect("addi");
+            scf::yield_(&mut context, [next]).expect("for yield");
         }
 
         assert_eq!(loop_op.operation.read().name, "scf.for");

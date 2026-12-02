@@ -380,6 +380,21 @@ impl AttrData for StringAttr {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FlatSymbolRefAttr {
+    pub value: String,
+}
+
+impl AttrData for FlatSymbolRefAttr {
+    fn display(&self) -> String {
+        format!("@{}", self.value)
+    }
+
+    fn eq(&self, other: &dyn AttrData) -> bool {
+        (other as &dyn Any).downcast_ref::<Self>().is_some_and(|o| self.value == o.value)
+    }
+}
+
 #[derive(Clone, PartialEq, Eq)]
 pub struct TypeAttr {
     pub ty: Ref<Type>,
@@ -475,42 +490,47 @@ impl LocationData for FileLineColLoc {
 //==========================================================================//
 
 impl Context {
-    pub fn unit_attr(&mut self) -> Ref<Attribute> {
+    pub fn attr_unit(&mut self) -> Ref<Attribute> {
         let builtin = self.builtin();
         self.intern_attr(builtin, UnitAttr)
     }
 
-    pub fn bool_attr(&mut self, value: bool) -> Ref<Attribute> {
+    pub fn attr_bool(&mut self, value: bool) -> Ref<Attribute> {
         let builtin = self.builtin();
         self.intern_attr(builtin, BoolAttr::new(value))
     }
 
-    pub fn integer_attr(&mut self, value: i64, ty: Ref<Type>) -> Ref<Attribute> {
+    pub fn attr_integer(&mut self, value: i64, ty: Ref<Type>) -> Ref<Attribute> {
         let builtin = self.builtin();
         self.intern_attr(builtin, IntegerAttr::new(value, ty))
     }
 
-    pub fn float_attr(&mut self, value: f64, ty: Ref<Type>) -> Ref<Attribute> {
+    pub fn attr_float(&mut self, value: f64, ty: Ref<Type>) -> Ref<Attribute> {
         let builtin = self.builtin();
         self.intern_attr(builtin, FloatAttr::new(value, ty))
     }
 
-    pub fn string_attr(&mut self, value: impl Into<String>) -> Ref<Attribute> {
+    pub fn attr_string(&mut self, value: impl Into<String>) -> Ref<Attribute> {
         let builtin = self.builtin();
         self.intern_attr(builtin, StringAttr { value: value.into() })
     }
 
-    pub fn type_attr(&mut self, ty: Ref<Type>) -> Ref<Attribute> {
+    pub fn attr_flat_symbol_ref(&mut self, value: impl Into<String>) -> Ref<Attribute> {
+        let builtin = self.builtin();
+        self.intern_attr(builtin, FlatSymbolRefAttr { value: value.into() })
+    }
+
+    pub fn attr_type(&mut self, ty: Ref<Type>) -> Ref<Attribute> {
         let builtin = self.builtin();
         self.intern_attr(builtin, TypeAttr { ty })
     }
 
-    pub fn array_attr(&mut self, values: Vec<Ref<Attribute>>) -> Ref<Attribute> {
+    pub fn attr_array(&mut self, values: Vec<Ref<Attribute>>) -> Ref<Attribute> {
         let builtin = self.builtin();
         self.intern_attr(builtin, ArrayAttr { values })
     }
 
-    pub fn dictionary_attr(&mut self, values: BTreeMap<String, Ref<Attribute>>) -> Ref<Attribute> {
+    pub fn attr_dictionary(&mut self, values: BTreeMap<String, Ref<Attribute>>) -> Ref<Attribute> {
         let builtin = self.builtin();
         self.intern_attr(builtin, DictionaryAttr { values })
     }

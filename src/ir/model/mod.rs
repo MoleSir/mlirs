@@ -53,6 +53,10 @@ impl Region {
     pub fn new(owner: Ref<Operation>, kind: RegionKind) -> Self {
         Self { blocks: vec![], owner, kind }
     }
+
+    pub fn get_block(&self, index: usize) -> MlirResult<Ref<Block>> {
+        self.blocks.get(index).cloned().ok_or(MlirError::BlockNotFound(index))
+    }
 }
 
 impl Block {
@@ -407,11 +411,31 @@ impl IntoOperationBuilderOptions for (Ref<Location>, Ref<Block>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::MlirError;
 
     #[test]
     fn context_new_registers_builtin() {
         let ctx = Context::new();
         assert!(ctx.dialect("builtin").is_some());
         assert!(ctx.dialect("missing").is_none());
+    }
+
+    #[test]
+    fn gets_regions_and_blocks_and_reports_missing() {
+        let mut context = Context::new();
+        let module = crate::ir::Module::create(&mut context);
+
+        let region = module.operation.read().get_region(0).expect("region");
+        assert!(region.read().get_block(0).expect("block") == module.body);
+
+        match module.operation.read().get_region(1) {
+            Err(MlirError::RegionNotFound(index)) => assert_eq!(index, 1),
+            _ => panic!("expected RegionNotFound"),
+        }
+
+        match region.read().get_block(1) {
+            Err(MlirError::BlockNotFound(index)) => assert_eq!(index, 1),
+            _ => panic!("expected BlockNotFound"),
+        }
     }
 }

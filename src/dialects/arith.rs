@@ -337,7 +337,7 @@ impl Op for CmpFOp {
         let builtin = context.builtin();
         let i1_ty = context.intern_type(builtin.clone(), IntegerType::I1);
         let i64_ty = context.intern_type(builtin, IntegerType::I64);
-        let predicate_attr = context.integer_attr(predicate.as_i64(), i64_ty);
+        let predicate_attr = context.attr_integer(predicate.as_i64(), i64_ty);
 
         let operation = context
             .operation_builder(Self::NAME)
@@ -368,31 +368,31 @@ pub trait ConstantValue {
 
 impl ConstantValue for f64 {
     fn into_attr(self, context: &mut Context, ty: Ref<Type>) -> Ref<Attribute> {
-        context.float_attr(self, ty)
+        context.attr_float(self, ty)
     }
 }
 
 impl ConstantValue for f32 {
     fn into_attr(self, context: &mut Context, ty: Ref<Type>) -> Ref<Attribute> {
-        context.float_attr(self as f64, ty)
+        context.attr_float(self as f64, ty)
     }
 }
 
 impl ConstantValue for i64 {
     fn into_attr(self, context: &mut Context, ty: Ref<Type>) -> Ref<Attribute> {
-        context.integer_attr(self, ty)
+        context.attr_integer(self, ty)
     }
 }
 
 impl ConstantValue for i32 {
     fn into_attr(self, context: &mut Context, ty: Ref<Type>) -> Ref<Attribute> {
-        context.integer_attr(self as i64, ty)
+        context.attr_integer(self as i64, ty)
     }
 }
 
 impl ConstantValue for bool {
     fn into_attr(self, context: &mut Context, ty: Ref<Type>) -> Ref<Attribute> {
-        context.integer_attr(if self { 1 } else { 0 }, ty)
+        context.attr_integer(if self { 1 } else { 0 }, ty)
     }
 }
 
@@ -520,7 +520,7 @@ mod tests {
 
         let builtin = context.builtin();
         let i32_ty = context.intern_type(builtin, IntegerType::I32);
-        let attr = context.integer_attr(7, i32_ty.clone());
+        let attr = context.attr_integer(7, i32_ty.clone());
 
         let value = constant_attr(&mut context, attr).expect("constant_attr");
 
