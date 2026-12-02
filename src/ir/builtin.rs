@@ -25,7 +25,6 @@ impl DialectDefine for BuiltinDialect {
         context.intern_type(dialect.clone(), IntegerType::I32);
         context.intern_type(dialect.clone(), IntegerType::I64);
     }
-
 }
 
 //==========================================================================//
@@ -586,7 +585,6 @@ mod tests {
             assert!(names.iter().any(|name| name == expected), "missing {expected}: {names:?}");
         }
     }
-
 
     #[test]
     fn module_body_is_graph_region() {

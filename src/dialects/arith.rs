@@ -1,6 +1,9 @@
 use crate::{
     MlirError, MlirResult, Ref,
-    ir::{Attribute, Context, Dialect, DialectDefine, IntegerAttr, IntegerType, Op, Operation, OperationBuilderOptions, Type, Value},
+    ir::{
+        Attribute, Context, Dialect, DialectDefine, IntegerAttr, IntegerType, Op, Operation, OperationBuilderOptions,
+        Type, Value,
+    },
 };
 
 macro_rules! define_binary_op {
@@ -31,10 +34,8 @@ macro_rules! define_binary_op {
             fn from_operation(operation: Ref<Operation>) -> MlirResult<Self> {
                 let actual = operation.read().name.clone();
                 if actual != $view::NAME {
-                    return Err(MlirError::Dialect(
-                        "arith",
-                        format!("expected `{}`, got `{}`", $view::NAME, actual),
-                    ));
+                    return Err(ArithDialectError::UnexpectedOperation { expected: $view::NAME.to_string(), actual }
+                        .to_mlir_err());
                 }
                 Ok(Self { operation })
             }
@@ -58,10 +59,8 @@ macro_rules! define_binary_op {
             }
         }
 
-        pub fn $fn(context: &mut Context, lhs: Ref<Value>, rhs: Ref<Value>) -> Ref<Value> {
-            <$view as Op>::create(context, (lhs, rhs), ())
-                .expect("failed to create arith binary op")
-                .result()
+        pub fn $fn(context: &mut Context, lhs: Ref<Value>, rhs: Ref<Value>) -> MlirResult<Ref<Value>> {
+            Ok(<$view as Op>::create(context, (lhs, rhs), ())?.result())
         }
     };
 }
@@ -90,10 +89,8 @@ macro_rules! define_unary_op {
             fn from_operation(operation: Ref<Operation>) -> MlirResult<Self> {
                 let actual = operation.read().name.clone();
                 if actual != $view::NAME {
-                    return Err(MlirError::Dialect(
-                        "arith",
-                        format!("expected `{}`, got `{}`", $view::NAME, actual),
-                    ));
+                    return Err(ArithDialectError::UnexpectedOperation { expected: $view::NAME.to_string(), actual }
+                        .to_mlir_err());
                 }
                 Ok(Self { operation })
             }
@@ -117,10 +114,8 @@ macro_rules! define_unary_op {
             }
         }
 
-        pub fn $fn(context: &mut Context, operand: Ref<Value>) -> Ref<Value> {
-            <$view as Op>::create(context, operand, ())
-                .expect("failed to create arith unary op")
-                .result()
+        pub fn $fn(context: &mut Context, operand: Ref<Value>) -> MlirResult<Ref<Value>> {
+            Ok(<$view as Op>::create(context, operand, ())?.result())
         }
     };
 }
@@ -165,25 +160,15 @@ impl Op for ConstantOp {
     fn from_operation(operation: Ref<Operation>) -> MlirResult<Self> {
         let actual = operation.read().name.clone();
         if actual != Self::NAME {
-            return Err(MlirError::Dialect(
-                "arith",
-                format!("expected `{}`, got `{}`", Self::NAME, actual),
-            ));
+            return Err(
+                ArithDialectError::UnexpectedOperation { expected: Self::NAME.to_string(), actual }.to_mlir_err()
+            );
         }
         Ok(Self { operation })
     }
 
-    fn create_impl(
-        context: &mut Context,
-        value: Self::Args,
-        options: OperationBuilderOptions,
-    ) -> MlirResult<Self> {
-        let ty = value.read().ty().ok_or_else(|| {
-            MlirError::Dialect(
-                "arith",
-                "arith.constant value must be a typed attribute".to_string(),
-            )
-        })?;
+    fn create_impl(context: &mut Context, value: Self::Args, options: OperationBuilderOptions) -> MlirResult<Self> {
+        let ty = value.read().ty().ok_or_else(|| ArithDialectError::ConstantValueRequiresType.to_mlir_err())?;
 
         let operation = context
             .operation_builder(Self::NAME)
@@ -227,10 +212,9 @@ impl Op for SelectOp {
     fn from_operation(operation: Ref<Operation>) -> MlirResult<Self> {
         let actual = operation.read().name.clone();
         if actual != Self::NAME {
-            return Err(MlirError::Dialect(
-                "arith",
-                format!("expected `{}`, got `{}`", Self::NAME, actual),
-            ));
+            return Err(
+                ArithDialectError::UnexpectedOperation { expected: Self::NAME.to_string(), actual }.to_mlir_err()
+            );
         }
         Ok(Self { operation })
     }
@@ -253,7 +237,6 @@ impl Op for SelectOp {
         Ok(Self { operation })
     }
 }
-
 
 #[allow(non_camel_case_types)]
 #[repr(i64)]
@@ -339,10 +322,9 @@ impl Op for CmpFOp {
     fn from_operation(operation: Ref<Operation>) -> MlirResult<Self> {
         let actual = operation.read().name.clone();
         if actual != Self::NAME {
-            return Err(MlirError::Dialect(
-                "arith",
-                format!("expected `{}`, got `{}`", Self::NAME, actual),
-            ));
+            return Err(
+                ArithDialectError::UnexpectedOperation { expected: Self::NAME.to_string(), actual }.to_mlir_err()
+            );
         }
         Ok(Self { operation })
     }
@@ -414,13 +396,11 @@ impl ConstantValue for bool {
     }
 }
 
-pub fn constant_attr(context: &mut Context, value: Ref<Attribute>) -> Ref<Value> {
-    <ConstantOp as Op>::create(context, value, ())
-        .expect("failed to create arith.constant")
-        .result()
+pub fn constant_attr(context: &mut Context, value: Ref<Attribute>) -> MlirResult<Ref<Value>> {
+    Ok(<ConstantOp as Op>::create(context, value, ())?.result())
 }
 
-pub fn constant<T: ConstantValue>(context: &mut Context, ty: Ref<Type>, value: T) -> Ref<Value> {
+pub fn constant<T: ConstantValue>(context: &mut Context, ty: Ref<Type>, value: T) -> MlirResult<Ref<Value>> {
     let attr = value.into_attr(context, ty);
     constant_attr(context, attr)
 }
@@ -430,22 +410,38 @@ pub fn select(
     condition: Ref<Value>,
     true_value: Ref<Value>,
     false_value: Ref<Value>,
-) -> Ref<Value> {
-    <SelectOp as Op>::create(context, (condition, true_value, false_value), ())
-        .expect("failed to create arith.select")
-        .result()
+) -> MlirResult<Ref<Value>> {
+    Ok(<SelectOp as Op>::create(context, (condition, true_value, false_value), ())?.result())
 }
-
 
 pub fn cmpf(
     context: &mut Context,
     predicate: CmpFPredicate,
     lhs: Ref<Value>,
     rhs: Ref<Value>,
-) -> Ref<Value> {
-    <CmpFOp as Op>::create(context, (predicate, lhs, rhs), ())
-        .expect("failed to create arith.cmpf")
-        .result()
+) -> MlirResult<Ref<Value>> {
+    Ok(<CmpFOp as Op>::create(context, (predicate, lhs, rhs), ())?.result())
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum ArithDialectError {
+    #[error("expected operation `{expected}`, but got `{actual}`")]
+    UnexpectedOperation { expected: String, actual: String },
+
+    #[error("arith.constant value must be a typed attribute")]
+    ConstantValueRequiresType,
+}
+
+impl ArithDialectError {
+    fn to_mlir_err(self) -> MlirError {
+        MlirError::Dialect("arith", self.to_string())
+    }
+}
+
+impl Into<MlirError> for ArithDialectError {
+    fn into(self) -> MlirError {
+        self.to_mlir_err()
+    }
 }
 
 #[cfg(test)]
@@ -463,9 +459,9 @@ mod tests {
         insertion_point!(context, module.body.clone());
 
         let f32_ty = F32Type::create(&mut context);
-        let a = constant(&mut context, f32_ty.clone(), 1.0);
-        let b = constant(&mut context, f32_ty, 2.0);
-        let sum = addf(&mut context, a.clone(), b.clone());
+        let a = constant(&mut context, f32_ty.clone(), 1.0).expect("constant");
+        let b = constant(&mut context, f32_ty, 2.0).expect("constant");
+        let sum = addf(&mut context, a.clone(), b.clone()).expect("addf");
 
         let module_op = module.operation();
         let regions = module_op.read().regions.clone();
@@ -502,8 +498,8 @@ mod tests {
         let builtin = context.builtin();
         let i32_ty = context.intern_type(builtin, IntegerType::I32);
 
-        let a = constant(&mut context, i32_ty.clone(), 42i64);
-        let b = constant(&mut context, i32_ty, -7i32);
+        let a = constant(&mut context, i32_ty.clone(), 42i64).expect("constant");
+        let b = constant(&mut context, i32_ty, -7i32).expect("constant");
 
         assert_eq!(a.read().ty.read().display(), "i32");
         assert_eq!(b.read().ty.read().display(), "i32");
@@ -526,7 +522,7 @@ mod tests {
         let i32_ty = context.intern_type(builtin, IntegerType::I32);
         let attr = context.integer_attr(7, i32_ty.clone());
 
-        let value = constant_attr(&mut context, attr);
+        let value = constant_attr(&mut context, attr).expect("constant_attr");
 
         assert_eq!(value.read().ty.read().display(), "i32");
         let ops = module.body.read().operations.clone();
@@ -542,15 +538,15 @@ mod tests {
         insertion_point!(context, module.body.clone());
 
         let f32_ty = F32Type::create(&mut context);
-        let a = constant(&mut context, f32_ty.clone(), 6.0);
-        let b = constant(&mut context, f32_ty, 3.0);
+        let a = constant(&mut context, f32_ty.clone(), 6.0).expect("constant");
+        let b = constant(&mut context, f32_ty, 3.0).expect("constant");
 
         let values = [
-            subf(&mut context, a.clone(), b.clone()),
-            mulf(&mut context, a.clone(), b.clone()),
-            divf(&mut context, a.clone(), b.clone()),
-            remf(&mut context, a.clone(), b.clone()),
-            negf(&mut context, a),
+            subf(&mut context, a.clone(), b.clone()).expect("subf"),
+            mulf(&mut context, a.clone(), b.clone()).expect("mulf"),
+            divf(&mut context, a.clone(), b.clone()).expect("divf"),
+            remf(&mut context, a.clone(), b.clone()).expect("remf"),
+            negf(&mut context, a).expect("negf"),
         ];
 
         for value in &values {
@@ -572,23 +568,23 @@ mod tests {
 
         let builtin = context.builtin();
         let i32_ty = context.intern_type(builtin, IntegerType::I32);
-        let a = constant(&mut context, i32_ty.clone(), 24i64);
-        let b = constant(&mut context, i32_ty, 3i64);
+        let a = constant(&mut context, i32_ty.clone(), 24i64).expect("constant");
+        let b = constant(&mut context, i32_ty, 3i64).expect("constant");
 
         let values = [
-            addi(&mut context, a.clone(), b.clone()),
-            subi(&mut context, a.clone(), b.clone()),
-            muli(&mut context, a.clone(), b.clone()),
-            divsi(&mut context, a.clone(), b.clone()),
-            divui(&mut context, a.clone(), b.clone()),
-            remsi(&mut context, a.clone(), b.clone()),
-            remui(&mut context, a.clone(), b.clone()),
-            andi(&mut context, a.clone(), b.clone()),
-            ori(&mut context, a.clone(), b.clone()),
-            xori(&mut context, a.clone(), b.clone()),
-            shli(&mut context, a.clone(), b.clone()),
-            shrsi(&mut context, a.clone(), b.clone()),
-            shrui(&mut context, a.clone(), b),
+            addi(&mut context, a.clone(), b.clone()).expect("addi"),
+            subi(&mut context, a.clone(), b.clone()).expect("subi"),
+            muli(&mut context, a.clone(), b.clone()).expect("muli"),
+            divsi(&mut context, a.clone(), b.clone()).expect("divsi"),
+            divui(&mut context, a.clone(), b.clone()).expect("divui"),
+            remsi(&mut context, a.clone(), b.clone()).expect("remsi"),
+            remui(&mut context, a.clone(), b.clone()).expect("remui"),
+            andi(&mut context, a.clone(), b.clone()).expect("andi"),
+            ori(&mut context, a.clone(), b.clone()).expect("ori"),
+            xori(&mut context, a.clone(), b.clone()).expect("xori"),
+            shli(&mut context, a.clone(), b.clone()).expect("shli"),
+            shrsi(&mut context, a.clone(), b.clone()).expect("shrsi"),
+            shrui(&mut context, a.clone(), b).expect("shrui"),
         ];
 
         for value in &values {
@@ -630,10 +626,10 @@ mod tests {
         let i1_ty = context.intern_type(builtin, IntegerType::new_signless(1));
         let f32_ty = F32Type::create(&mut context);
 
-        let condition = constant(&mut context, i1_ty, 1i64);
-        let true_value = constant(&mut context, f32_ty.clone(), 1.0);
-        let false_value = constant(&mut context, f32_ty, 0.0);
-        let value = select(&mut context, condition.clone(), true_value.clone(), false_value.clone());
+        let condition = constant(&mut context, i1_ty, 1i64).expect("constant");
+        let true_value = constant(&mut context, f32_ty.clone(), 1.0).expect("constant");
+        let false_value = constant(&mut context, f32_ty, 0.0).expect("constant");
+        let value = select(&mut context, condition.clone(), true_value.clone(), false_value.clone()).expect("select");
 
         assert_eq!(value.read().ty.read().display(), "f32");
 
@@ -655,9 +651,9 @@ mod tests {
         insertion_point!(context, module.body.clone());
 
         let f32_ty = F32Type::create(&mut context);
-        let a = constant(&mut context, f32_ty.clone(), 1.0);
-        let b = constant(&mut context, f32_ty, 2.0);
-        let cond = cmpf(&mut context, CmpFPredicate::OGT, a.clone(), b.clone());
+        let a = constant(&mut context, f32_ty.clone(), 1.0).expect("constant");
+        let b = constant(&mut context, f32_ty, 2.0).expect("constant");
+        let cond = cmpf(&mut context, CmpFPredicate::OGT, a.clone(), b.clone()).expect("cmpf");
 
         assert_eq!(cond.read().ty.read().display(), "i1");
 
@@ -673,5 +669,4 @@ mod tests {
         let view = CmpFOp::from_operation(ops[2].clone()).expect("cmpf view");
         assert_eq!(view.predicate(), Some(CmpFPredicate::OGT));
     }
-
 }

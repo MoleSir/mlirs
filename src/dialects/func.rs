@@ -1,5 +1,9 @@
 use crate::{
-    MlirError, MlirResult, Ref, ir::{Block, Context, Dialect, DialectDefine, FunctionType, Op, Operation, OperationBuilderOptions, RegionKind, StringAttr, Type, TypeAttr, Value},
+    MlirError, MlirResult, Ref,
+    ir::{
+        Block, Context, Dialect, DialectDefine, FunctionType, Op, Operation, OperationBuilderOptions, RegionKind,
+        StringAttr, Type, TypeAttr, Value,
+    },
 };
 pub struct FuncDialect;
 
@@ -9,7 +13,6 @@ impl DialectDefine for FuncDialect {
     }
 
     fn initialize_types(&self, _dialect: Ref<Dialect>, _context: &mut Context) {}
-
 }
 
 pub struct FuncOp {
@@ -23,21 +26,44 @@ impl Op for FuncOp {
     type Args = (String, Ref<Type>);
 
     fn from_operation(operation: Ref<Operation>) -> MlirResult<Self> {
-        let name = operation.read()
-            .attributes.get("sym_name").ok_or_else(|| FuncDialectError::NoSymNameInFuncOp.to_mlir_err())?.read()
-            .data_ref::<StringAttr>().ok_or_else(|| FuncDialectError::NoSymNameInFuncOp.to_mlir_err())?
-            .value.clone();
-        let ftype = operation.read()
-            .attributes.get("function_type").ok_or_else(|| FuncDialectError::NoFunctionTypeInFuncOp.to_mlir_err())?.read()
-            .data_ref::<TypeAttr>().ok_or_else(|| FuncDialectError::NoFunctionTypeInFuncOp.to_mlir_err())?
-            .ty.clone();
-        let body = operation.read()
-            .regions.get(0).ok_or_else(|| FuncDialectError::NoRegionInFuncOp.to_mlir_err())?.read()
-            .blocks.get(0).ok_or_else(|| FuncDialectError::NoBlockInFuncOp.to_mlir_err()).cloned()?;
+        let name = operation
+            .read()
+            .attributes
+            .get("sym_name")
+            .ok_or_else(|| FuncDialectError::NoSymNameInFuncOp.to_mlir_err())?
+            .read()
+            .data_ref::<StringAttr>()
+            .ok_or_else(|| FuncDialectError::NoSymNameInFuncOp.to_mlir_err())?
+            .value
+            .clone();
+        let ftype = operation
+            .read()
+            .attributes
+            .get("function_type")
+            .ok_or_else(|| FuncDialectError::NoFunctionTypeInFuncOp.to_mlir_err())?
+            .read()
+            .data_ref::<TypeAttr>()
+            .ok_or_else(|| FuncDialectError::NoFunctionTypeInFuncOp.to_mlir_err())?
+            .ty
+            .clone();
+        let body = operation
+            .read()
+            .regions
+            .get(0)
+            .ok_or_else(|| FuncDialectError::NoRegionInFuncOp.to_mlir_err())?
+            .read()
+            .blocks
+            .get(0)
+            .ok_or_else(|| FuncDialectError::NoBlockInFuncOp.to_mlir_err())
+            .cloned()?;
         Ok(Self { name, ftype, body, operation })
     }
 
-    fn create_impl(context: &mut Context, (name, ftype) : Self::Args, options: OperationBuilderOptions) -> MlirResult<Self> {
+    fn create_impl(
+        context: &mut Context,
+        (name, ftype): Self::Args,
+        options: OperationBuilderOptions,
+    ) -> MlirResult<Self> {
         let (inputs, _outputs) = {
             let ftype_guard = ftype.read();
             let f = ftype_guard
@@ -148,9 +174,9 @@ mod tests {
 
             {
                 insertion_point!(context, body.clone());
-                let x = arith::addf(&mut context, args[0].clone(), args[1].clone());
-                let y = arith::subf(&mut context, args[0].clone(), args[1].clone());
-                let z = arith::mulf(&mut context, x, y);
+                let x = arith::addf(&mut context, args[0].clone(), args[1].clone()).expect("addf");
+                let y = arith::subf(&mut context, args[0].clone(), args[1].clone()).expect("subf");
+                let z = arith::mulf(&mut context, x, y).expect("mulf");
                 ReturnOp::create(&mut context, vec![z.clone()], ()).expect("ret");
 
                 let ops = body.read().operations.clone();
@@ -184,5 +210,4 @@ mod tests {
         assert!(region_guard.blocks[0] == body);
         assert!(region_guard.owner == module_ops[0]);
     }
-
 }

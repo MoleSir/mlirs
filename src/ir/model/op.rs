@@ -1,4 +1,7 @@
-use crate::{MlirResult, Ref, ir::{Attribute, Block, Context, IntoOperationBuilderOptions, Location, OperationBuilderOptions, Region, Value}};
+use crate::{
+    MlirResult, Ref,
+    ir::{Attribute, Block, Context, IntoOperationBuilderOptions, Location, OperationBuilderOptions, Region, Value},
+};
 use std::collections::BTreeMap;
 
 #[derive(Default)]
