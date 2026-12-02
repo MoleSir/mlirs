@@ -5,7 +5,7 @@ use std::path::Path;
 use crate::{
     MlirError, MlirResult, Ref,
     ir::{
-        AttrData, Attribute, Block, Context, Dialect, DialectDefine, Location, LocationData, Op, Operation, Region,
+        AttrData, Attribute, Block, Context, Dialect, DialectDefine, Location, LocationData, Operation, Region,
         RegionKind, Type, TypeData, io, lower,
     },
 };
@@ -19,15 +19,13 @@ impl DialectDefine for BuiltinDialect {
 
     fn initialize_types(&self, dialect: Ref<Dialect>, context: &mut Context) {
         context.intern_type(dialect.clone(), F32Type);
+        context.intern_type(dialect.clone(), IntegerType::I1);
         context.intern_type(dialect.clone(), IntegerType::I8);
         context.intern_type(dialect.clone(), IntegerType::I16);
         context.intern_type(dialect.clone(), IntegerType::I32);
         context.intern_type(dialect.clone(), IntegerType::I64);
     }
 
-    fn initialize_op_defines(&self, dialect: Ref<Dialect>, context: &mut Context) {
-        context.register_op_define(dialect.clone(), ModuleOp);
-    }
 }
 
 //==========================================================================//
@@ -72,16 +70,19 @@ pub struct IntegerType {
 }
 
 impl IntegerType {
+    pub const I1: Self = Self::new_signless(1);
     pub const I8: Self = Self::new_signless(8);
     pub const I16: Self = Self::new_signless(16);
     pub const I32: Self = Self::new_signless(32);
     pub const I64: Self = Self::new_signless(64);
 
+    pub const SI1: Self = Self::new_signed(1);
     pub const SI8: Self = Self::new_signed(8);
     pub const SI16: Self = Self::new_signed(16);
     pub const SI32: Self = Self::new_signed(32);
     pub const SI64: Self = Self::new_signed(64);
 
+    pub const UI1: Self = Self::new_unsigned(1);
     pub const UI8: Self = Self::new_unsigned(8);
     pub const UI16: Self = Self::new_unsigned(16);
     pub const UI32: Self = Self::new_unsigned(32);
@@ -255,14 +256,6 @@ impl Context {
 
     pub fn load_module(&mut self, path: impl AsRef<Path>) -> MlirResult<Module> {
         Module::from_file(self, path)
-    }
-}
-
-pub struct ModuleOp;
-
-impl Op for ModuleOp {
-    fn name(&self) -> &'static str {
-        "module"
     }
 }
 
@@ -588,22 +581,12 @@ mod tests {
 
         let names: Vec<String> = builtin.read().types.iter().map(|ty| ty.read().name()).collect();
 
-        assert_eq!(names.len(), 5);
-        for expected in ["builtin.i8", "builtin.i16", "builtin.i32", "builtin.i64", "builtin.f32"] {
+        assert_eq!(names.len(), 6);
+        for expected in ["builtin.i1", "builtin.i8", "builtin.i16", "builtin.i32", "builtin.i64", "builtin.f32"] {
             assert!(names.iter().any(|name| name == expected), "missing {expected}: {names:?}");
         }
     }
 
-    #[test]
-    fn builtin_registers_module_op_define() {
-        let context = Context::new();
-        let builtin = context.builtin();
-
-        let defines = context.opdefines.get(&builtin).expect("builtin op defines");
-        let module_define = defines.iter().find(|define| define.read().name() == "module").expect("module op define");
-
-        assert!(module_define.read().dialect() == builtin);
-    }
 
     #[test]
     fn module_body_is_graph_region() {

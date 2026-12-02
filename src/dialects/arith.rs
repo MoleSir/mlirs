@@ -1,42 +1,16 @@
 use crate::{
-    Ref, define_opview,
-    ir::{Attribute, Block, Context, Dialect, DialectDefine, Location, Op, Type, Value},
+    MlirError, MlirResult, Ref,
+    ir::{Attribute, Context, Dialect, DialectDefine, IntegerAttr, IntegerType, Op, Operation, OperationBuilderOptions, Type, Value},
 };
 
 macro_rules! define_binary_op {
-    ($def:ident, $view:ident, $mnemonic:literal, $fn:ident) => {
-        pub struct $def;
-
-        impl Op for $def {
-            fn name(&self) -> &'static str {
-                $mnemonic
-            }
+    ($view:ident, $mnemonic:literal, $fn:ident) => {
+        pub struct $view {
+            pub operation: Ref<Operation>,
         }
-
-        $crate::define_opview!($view);
 
         impl $view {
             pub const NAME: &'static str = concat!("arith.", $mnemonic);
-
-            pub fn create(
-                context: &mut Context,
-                block: Ref<Block>,
-                lhs: Ref<Value>,
-                rhs: Ref<Value>,
-                location: Ref<Location>,
-            ) -> Self {
-                let result_ty = lhs.read().ty.clone();
-
-                let operation = context
-                    .operation_builder(Self::NAME)
-                    .insert_into(block)
-                    .location(location)
-                    .operands([lhs, rhs])
-                    .result_type(result_ty)
-                    .build();
-
-                Self { operation }
-            }
 
             pub fn lhs(&self) -> Ref<Value> {
                 self.operation.read().operands[0].clone()
@@ -51,47 +25,55 @@ macro_rules! define_binary_op {
             }
         }
 
+        impl Op for $view {
+            type Args = (Ref<Value>, Ref<Value>);
+
+            fn from_operation(operation: Ref<Operation>) -> MlirResult<Self> {
+                let actual = operation.read().name.clone();
+                if actual != $view::NAME {
+                    return Err(MlirError::Dialect(
+                        "arith",
+                        format!("expected `{}`, got `{}`", $view::NAME, actual),
+                    ));
+                }
+                Ok(Self { operation })
+            }
+
+            fn create_impl(
+                context: &mut Context,
+                (lhs, rhs): Self::Args,
+                options: OperationBuilderOptions,
+            ) -> MlirResult<Self> {
+                let result_ty = lhs.read().ty.clone();
+
+                let operation = context
+                    .operation_builder($view::NAME)
+                    .insert_into(options.block)
+                    .location(options.location)
+                    .operands([lhs, rhs])
+                    .result_type(result_ty)
+                    .build();
+
+                Ok(Self { operation })
+            }
+        }
+
         pub fn $fn(context: &mut Context, lhs: Ref<Value>, rhs: Ref<Value>) -> Ref<Value> {
-            let block = context.insertion_point().expect("no insertion point; create an InsertionPoint first");
-            let location = context.unknown_loc();
-            $view::create(context, block, lhs, rhs, location).result()
+            <$view as Op>::create(context, (lhs, rhs), ())
+                .expect("failed to create arith binary op")
+                .result()
         }
     };
 }
 
 macro_rules! define_unary_op {
-    ($def:ident, $view:ident, $mnemonic:literal, $fn:ident) => {
-        pub struct $def;
-
-        impl Op for $def {
-            fn name(&self) -> &'static str {
-                $mnemonic
-            }
+    ($view:ident, $mnemonic:literal, $fn:ident) => {
+        pub struct $view {
+            pub operation: Ref<Operation>,
         }
-
-        $crate::define_opview!($view);
 
         impl $view {
             pub const NAME: &'static str = concat!("arith.", $mnemonic);
-
-            pub fn create(
-                context: &mut Context,
-                block: Ref<Block>,
-                operand: Ref<Value>,
-                location: Ref<Location>,
-            ) -> Self {
-                let result_ty = operand.read().ty.clone();
-
-                let operation = context
-                    .operation_builder(Self::NAME)
-                    .insert_into(block)
-                    .location(location)
-                    .operand(operand)
-                    .result_type(result_ty)
-                    .build();
-
-                Self { operation }
-            }
 
             pub fn operand(&self) -> Ref<Value> {
                 self.operation.read().operands[0].clone()
@@ -102,101 +84,125 @@ macro_rules! define_unary_op {
             }
         }
 
+        impl Op for $view {
+            type Args = Ref<Value>;
+
+            fn from_operation(operation: Ref<Operation>) -> MlirResult<Self> {
+                let actual = operation.read().name.clone();
+                if actual != $view::NAME {
+                    return Err(MlirError::Dialect(
+                        "arith",
+                        format!("expected `{}`, got `{}`", $view::NAME, actual),
+                    ));
+                }
+                Ok(Self { operation })
+            }
+
+            fn create_impl(
+                context: &mut Context,
+                operand: Self::Args,
+                options: OperationBuilderOptions,
+            ) -> MlirResult<Self> {
+                let result_ty = operand.read().ty.clone();
+
+                let operation = context
+                    .operation_builder($view::NAME)
+                    .insert_into(options.block)
+                    .location(options.location)
+                    .operand(operand)
+                    .result_type(result_ty)
+                    .build();
+
+                Ok(Self { operation })
+            }
+        }
+
         pub fn $fn(context: &mut Context, operand: Ref<Value>) -> Ref<Value> {
-            let block = context.insertion_point().expect("no insertion point; create an InsertionPoint first");
-            let location = context.unknown_loc();
-            $view::create(context, block, operand, location).result()
+            <$view as Op>::create(context, operand, ())
+                .expect("failed to create arith unary op")
+                .result()
         }
     };
 }
 
-define_binary_op!(AddFOpDef, AddFOp, "addf", addf);
-define_binary_op!(SubFOpDef, SubFOp, "subf", subf);
-define_binary_op!(MulFOpDef, MulFOp, "mulf", mulf);
-define_binary_op!(DivFOpDef, DivFOp, "divf", divf);
-define_binary_op!(RemFOpDef, RemFOp, "remf", remf);
+define_binary_op!(AddFOp, "addf", addf);
+define_binary_op!(SubFOp, "subf", subf);
+define_binary_op!(MulFOp, "mulf", mulf);
+define_binary_op!(DivFOp, "divf", divf);
+define_binary_op!(RemFOp, "remf", remf);
 
-define_binary_op!(AddIOpDef, AddIOp, "addi", addi);
-define_binary_op!(SubIOpDef, SubIOp, "subi", subi);
-define_binary_op!(MulIOpDef, MulIOp, "muli", muli);
-define_binary_op!(DivSIOpDef, DivSIOp, "divsi", divsi);
-define_binary_op!(DivUIOpDef, DivUIOp, "divui", divui);
-define_binary_op!(RemSIOpDef, RemSIOp, "remsi", remsi);
-define_binary_op!(RemUIOpDef, RemUIOp, "remui", remui);
-define_binary_op!(AndIOpDef, AndIOp, "andi", andi);
-define_binary_op!(OrIOpDef, OrIOp, "ori", ori);
-define_binary_op!(XOrIOpDef, XOrIOp, "xori", xori);
-define_binary_op!(ShLIOpDef, ShLIOp, "shli", shli);
-define_binary_op!(ShRSIOpDef, ShRSIOp, "shrsi", shrsi);
-define_binary_op!(ShRUIOpDef, ShRUIOp, "shrui", shrui);
+define_binary_op!(AddIOp, "addi", addi);
+define_binary_op!(SubIOp, "subi", subi);
+define_binary_op!(MulIOp, "muli", muli);
+define_binary_op!(DivSIOp, "divsi", divsi);
+define_binary_op!(DivUIOp, "divui", divui);
+define_binary_op!(RemSIOp, "remsi", remsi);
+define_binary_op!(RemUIOp, "remui", remui);
+define_binary_op!(AndIOp, "andi", andi);
+define_binary_op!(OrIOp, "ori", ori);
+define_binary_op!(XOrIOp, "xori", xori);
+define_binary_op!(ShLIOp, "shli", shli);
+define_binary_op!(ShRSIOp, "shrsi", shrsi);
+define_binary_op!(ShRUIOp, "shrui", shrui);
 
-define_unary_op!(NegFOpDef, NegFOp, "negf", negf);
+define_unary_op!(NegFOp, "negf", negf);
 
-pub struct ConstantOpDef;
-
-impl Op for ConstantOpDef {
-    fn name(&self) -> &'static str {
-        "constant"
-    }
+pub struct ConstantOp {
+    pub operation: Ref<Operation>,
 }
-
-define_opview!(ConstantOp);
 
 impl ConstantOp {
     pub const NAME: &'static str = "arith.constant";
-
-    pub fn create(context: &mut Context, block: Ref<Block>, value: Ref<Attribute>, location: Ref<Location>) -> Self {
-        let ty = value.read().ty().expect("arith.constant value must be a typed attribute");
-
-        let operation = context
-            .operation_builder(Self::NAME)
-            .insert_into(block)
-            .location(location)
-            .attribute("value", value)
-            .result_type(ty)
-            .build();
-
-        Self { operation }
-    }
 
     pub fn result(&self) -> Ref<Value> {
         self.operation.read().results[0].clone()
     }
 }
 
-pub struct SelectOpDef;
+impl Op for ConstantOp {
+    type Args = Ref<Attribute>;
 
-impl Op for SelectOpDef {
-    fn name(&self) -> &'static str {
-        "select"
+    fn from_operation(operation: Ref<Operation>) -> MlirResult<Self> {
+        let actual = operation.read().name.clone();
+        if actual != Self::NAME {
+            return Err(MlirError::Dialect(
+                "arith",
+                format!("expected `{}`, got `{}`", Self::NAME, actual),
+            ));
+        }
+        Ok(Self { operation })
     }
-}
 
-define_opview!(SelectOp);
-
-impl SelectOp {
-    pub const NAME: &'static str = "arith.select";
-
-    pub fn create(
+    fn create_impl(
         context: &mut Context,
-        block: Ref<Block>,
-        condition: Ref<Value>,
-        true_value: Ref<Value>,
-        false_value: Ref<Value>,
-        location: Ref<Location>,
-    ) -> Self {
-        let result_ty = true_value.read().ty.clone();
+        value: Self::Args,
+        options: OperationBuilderOptions,
+    ) -> MlirResult<Self> {
+        let ty = value.read().ty().ok_or_else(|| {
+            MlirError::Dialect(
+                "arith",
+                "arith.constant value must be a typed attribute".to_string(),
+            )
+        })?;
 
         let operation = context
             .operation_builder(Self::NAME)
-            .insert_into(block)
-            .location(location)
-            .operands([condition, true_value, false_value])
-            .result_type(result_ty)
+            .insert_into(options.block)
+            .location(options.location)
+            .attribute("value", value)
+            .result_type(ty)
             .build();
 
-        Self { operation }
+        Ok(Self { operation })
     }
+}
+
+pub struct SelectOp {
+    pub operation: Ref<Operation>,
+}
+
+impl SelectOp {
+    pub const NAME: &'static str = "arith.select";
 
     pub fn condition(&self) -> Ref<Value> {
         self.operation.read().operands[0].clone()
@@ -215,6 +221,155 @@ impl SelectOp {
     }
 }
 
+impl Op for SelectOp {
+    type Args = (Ref<Value>, Ref<Value>, Ref<Value>);
+
+    fn from_operation(operation: Ref<Operation>) -> MlirResult<Self> {
+        let actual = operation.read().name.clone();
+        if actual != Self::NAME {
+            return Err(MlirError::Dialect(
+                "arith",
+                format!("expected `{}`, got `{}`", Self::NAME, actual),
+            ));
+        }
+        Ok(Self { operation })
+    }
+
+    fn create_impl(
+        context: &mut Context,
+        (condition, true_value, false_value): Self::Args,
+        options: OperationBuilderOptions,
+    ) -> MlirResult<Self> {
+        let result_ty = true_value.read().ty.clone();
+
+        let operation = context
+            .operation_builder(Self::NAME)
+            .insert_into(options.block)
+            .location(options.location)
+            .operands([condition, true_value, false_value])
+            .result_type(result_ty)
+            .build();
+
+        Ok(Self { operation })
+    }
+}
+
+
+#[allow(non_camel_case_types)]
+#[repr(i64)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CmpFPredicate {
+    False,
+    OEQ,
+    OGT,
+    OGE,
+    OLT,
+    OLE,
+    ONE,
+    ORD,
+    UEQ,
+    UGT,
+    UGE,
+    ULT,
+    ULE,
+    UNE,
+    UNO,
+    True,
+}
+
+impl CmpFPredicate {
+    pub fn as_i64(self) -> i64 {
+        self as i64
+    }
+
+    pub fn from_i64(value: i64) -> Option<Self> {
+        Some(match value {
+            0 => Self::False,
+            1 => Self::OEQ,
+            2 => Self::OGT,
+            3 => Self::OGE,
+            4 => Self::OLT,
+            5 => Self::OLE,
+            6 => Self::ONE,
+            7 => Self::ORD,
+            8 => Self::UEQ,
+            9 => Self::UGT,
+            10 => Self::UGE,
+            11 => Self::ULT,
+            12 => Self::ULE,
+            13 => Self::UNE,
+            14 => Self::UNO,
+            15 => Self::True,
+            _ => return None,
+        })
+    }
+}
+
+pub struct CmpFOp {
+    pub operation: Ref<Operation>,
+}
+
+impl CmpFOp {
+    pub const NAME: &'static str = "arith.cmpf";
+
+    pub fn predicate(&self) -> Option<CmpFPredicate> {
+        let operation = self.operation.read();
+        let attr = operation.attributes.get("predicate")?.clone();
+        drop(operation);
+        let value = attr.read().data_ref::<IntegerAttr>()?.value;
+        CmpFPredicate::from_i64(value)
+    }
+
+    pub fn lhs(&self) -> Ref<Value> {
+        self.operation.read().operands[0].clone()
+    }
+
+    pub fn rhs(&self) -> Ref<Value> {
+        self.operation.read().operands[1].clone()
+    }
+
+    pub fn result(&self) -> Ref<Value> {
+        self.operation.read().results[0].clone()
+    }
+}
+
+impl Op for CmpFOp {
+    type Args = (CmpFPredicate, Ref<Value>, Ref<Value>);
+
+    fn from_operation(operation: Ref<Operation>) -> MlirResult<Self> {
+        let actual = operation.read().name.clone();
+        if actual != Self::NAME {
+            return Err(MlirError::Dialect(
+                "arith",
+                format!("expected `{}`, got `{}`", Self::NAME, actual),
+            ));
+        }
+        Ok(Self { operation })
+    }
+
+    fn create_impl(
+        context: &mut Context,
+        (predicate, lhs, rhs): Self::Args,
+        options: OperationBuilderOptions,
+    ) -> MlirResult<Self> {
+        let builtin = context.builtin();
+        let i1_ty = context.intern_type(builtin.clone(), IntegerType::I1);
+        let i64_ty = context.intern_type(builtin, IntegerType::I64);
+        let predicate_attr = context.integer_attr(predicate.as_i64(), i64_ty);
+
+        let operation = context
+            .operation_builder(Self::NAME)
+            .insert_into(options.block)
+            .location(options.location)
+            .operands([lhs, rhs])
+            .attribute("predicate", predicate_attr)
+            .result_type(i1_ty)
+            .build();
+
+        Ok(Self { operation })
+    }
+}
+
 pub struct ArithDialect;
 
 impl DialectDefine for ArithDialect {
@@ -223,32 +378,6 @@ impl DialectDefine for ArithDialect {
     }
 
     fn initialize_types(&self, _dialect: Ref<Dialect>, _context: &mut Context) {}
-
-    fn initialize_op_defines(&self, dialect: Ref<Dialect>, context: &mut Context) {
-        context.register_op_define(dialect.clone(), AddFOpDef);
-        context.register_op_define(dialect.clone(), SubFOpDef);
-        context.register_op_define(dialect.clone(), MulFOpDef);
-        context.register_op_define(dialect.clone(), DivFOpDef);
-        context.register_op_define(dialect.clone(), RemFOpDef);
-
-        context.register_op_define(dialect.clone(), AddIOpDef);
-        context.register_op_define(dialect.clone(), SubIOpDef);
-        context.register_op_define(dialect.clone(), MulIOpDef);
-        context.register_op_define(dialect.clone(), DivSIOpDef);
-        context.register_op_define(dialect.clone(), DivUIOpDef);
-        context.register_op_define(dialect.clone(), RemSIOpDef);
-        context.register_op_define(dialect.clone(), RemUIOpDef);
-        context.register_op_define(dialect.clone(), AndIOpDef);
-        context.register_op_define(dialect.clone(), OrIOpDef);
-        context.register_op_define(dialect.clone(), XOrIOpDef);
-        context.register_op_define(dialect.clone(), ShLIOpDef);
-        context.register_op_define(dialect.clone(), ShRSIOpDef);
-        context.register_op_define(dialect.clone(), ShRUIOpDef);
-
-        context.register_op_define(dialect.clone(), NegFOpDef);
-        context.register_op_define(dialect.clone(), SelectOpDef);
-        context.register_op_define(dialect, ConstantOpDef);
-    }
 }
 
 pub trait ConstantValue {
@@ -286,9 +415,9 @@ impl ConstantValue for bool {
 }
 
 pub fn constant_attr(context: &mut Context, value: Ref<Attribute>) -> Ref<Value> {
-    let block = context.insertion_point().expect("no insertion point; create an InsertionPoint first");
-    let location = context.unknown_loc();
-    ConstantOp::create(context, block, value, location).result()
+    <ConstantOp as Op>::create(context, value, ())
+        .expect("failed to create arith.constant")
+        .result()
 }
 
 pub fn constant<T: ConstantValue>(context: &mut Context, ty: Ref<Type>, value: T) -> Ref<Value> {
@@ -302,15 +431,27 @@ pub fn select(
     true_value: Ref<Value>,
     false_value: Ref<Value>,
 ) -> Ref<Value> {
-    let block = context.insertion_point().expect("no insertion point; create an InsertionPoint first");
-    let location = context.unknown_loc();
-    SelectOp::create(context, block, condition, true_value, false_value, location).result()
+    <SelectOp as Op>::create(context, (condition, true_value, false_value), ())
+        .expect("failed to create arith.select")
+        .result()
+}
+
+
+pub fn cmpf(
+    context: &mut Context,
+    predicate: CmpFPredicate,
+    lhs: Ref<Value>,
+    rhs: Ref<Value>,
+) -> Ref<Value> {
+    <CmpFOp as Op>::create(context, (predicate, lhs, rhs), ())
+        .expect("failed to create arith.cmpf")
+        .result()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::inerstion_point;
+    use crate::insertion_point;
     use crate::ir::{Context, F32Type, IntegerType, Module};
 
     #[test]
@@ -319,7 +460,7 @@ mod tests {
         context.register_dialect(ArithDialect);
 
         let module = Module::create(&mut context);
-        inerstion_point!(context, module.body.clone());
+        insertion_point!(context, module.body.clone());
 
         let f32_ty = F32Type::create(&mut context);
         let a = constant(&mut context, f32_ty.clone(), 1.0);
@@ -356,7 +497,7 @@ mod tests {
         context.register_dialect(ArithDialect);
 
         let module = Module::create(&mut context);
-        inerstion_point!(context, module.body.clone());
+        insertion_point!(context, module.body.clone());
 
         let builtin = context.builtin();
         let i32_ty = context.intern_type(builtin, IntegerType::I32);
@@ -379,7 +520,7 @@ mod tests {
         context.register_dialect(ArithDialect);
 
         let module = Module::create(&mut context);
-        inerstion_point!(context, module.body.clone());
+        insertion_point!(context, module.body.clone());
 
         let builtin = context.builtin();
         let i32_ty = context.intern_type(builtin, IntegerType::I32);
@@ -398,7 +539,7 @@ mod tests {
         context.register_dialect(ArithDialect);
 
         let module = Module::create(&mut context);
-        inerstion_point!(context, module.body.clone());
+        insertion_point!(context, module.body.clone());
 
         let f32_ty = F32Type::create(&mut context);
         let a = constant(&mut context, f32_ty.clone(), 6.0);
@@ -427,7 +568,7 @@ mod tests {
         context.register_dialect(ArithDialect);
 
         let module = Module::create(&mut context);
-        inerstion_point!(context, module.body.clone());
+        insertion_point!(context, module.body.clone());
 
         let builtin = context.builtin();
         let i32_ty = context.intern_type(builtin, IntegerType::I32);
@@ -483,10 +624,10 @@ mod tests {
         context.register_dialect(ArithDialect);
 
         let module = Module::create(&mut context);
-        inerstion_point!(context, module.body.clone());
+        insertion_point!(context, module.body.clone());
 
         let builtin = context.builtin();
-        let i1_ty = context.intern_type(builtin.clone(), IntegerType::new_signless(1));
+        let i1_ty = context.intern_type(builtin, IntegerType::new_signless(1));
         let f32_ty = F32Type::create(&mut context);
 
         let condition = constant(&mut context, i1_ty, 1i64);
@@ -506,19 +647,31 @@ mod tests {
     }
 
     #[test]
-    fn registers_arith_opdefines() {
+    fn builds_cmpf_with_i1_result() {
         let mut context = Context::new();
         context.register_dialect(ArithDialect);
 
-        let arith = context.dialect("arith").expect("arith dialect");
-        let defines = context.opdefines.get(&arith).expect("arith opdefines");
-        let names: Vec<&'static str> = defines.iter().map(|define| define.read().name()).collect();
+        let module = Module::create(&mut context);
+        insertion_point!(context, module.body.clone());
 
-        for expected in [
-            "constant", "select", "addf", "subf", "mulf", "divf", "remf", "negf", "addi", "subi", "muli", "divsi",
-            "divui", "remsi", "remui", "andi", "ori", "xori", "shli", "shrsi", "shrui",
-        ] {
-            assert!(names.contains(&expected), "missing {expected}: {names:?}");
-        }
+        let f32_ty = F32Type::create(&mut context);
+        let a = constant(&mut context, f32_ty.clone(), 1.0);
+        let b = constant(&mut context, f32_ty, 2.0);
+        let cond = cmpf(&mut context, CmpFPredicate::OGT, a.clone(), b.clone());
+
+        assert_eq!(cond.read().ty.read().display(), "i1");
+
+        let ops = module.body.read().operations.clone();
+        assert_eq!(ops.len(), 3);
+        let op = ops[2].read();
+        assert_eq!(op.name, "arith.cmpf");
+        assert!(op.operands[0] == a);
+        assert!(op.operands[1] == b);
+        assert_eq!(op.attributes["predicate"].read().display(), "2 : i64");
+        drop(op);
+
+        let view = CmpFOp::from_operation(ops[2].clone()).expect("cmpf view");
+        assert_eq!(view.predicate(), Some(CmpFPredicate::OGT));
     }
+
 }

@@ -5,6 +5,7 @@ mod op;
 mod ty;
 mod value;
 
+use crate::{MlirError, MlirResult};
 use crate::{Own, Ref, ir::BuiltinDialect};
 use std::collections::{BTreeMap, HashMap};
 use std::ops::{Deref, DerefMut};
@@ -20,7 +21,6 @@ pub use value::*;
 pub struct Context {
     pub dialects: HashMap<String, Own<Dialect>>,
     pub types: HashMap<Ref<Dialect>, Vec<Own<Type>>>,
-    pub opdefines: HashMap<Ref<Dialect>, Vec<Own<OpDefine>>>,
 
     pub attributes: Vec<Own<Attribute>>,
     pub locations: Vec<Own<Location>>,
@@ -72,7 +72,6 @@ impl Context {
         let mut context = Self {
             dialects: HashMap::new(),
             types: HashMap::new(),
-            opdefines: HashMap::new(),
             attributes: Vec::new(),
             locations: Vec::new(),
             operations: Vec::new(),
@@ -166,26 +165,11 @@ impl Context {
         self.dialects.insert(namespace.to_string(), dialect);
 
         define.initialize_types(ret.clone(), self);
-        define.initialize_op_defines(ret.clone(), self);
-        ret
-    }
-
-    pub fn register_op_define<O: Op>(&mut self, dialect: Ref<Dialect>, op: O) -> Ref<OpDefine> {
-        let opdefines = self.opdefines.entry(dialect.clone()).or_default();
-
-        let def = Own::new(OpDefine::new(dialect.clone(), op));
-        let ret = def.downgrade();
-        opdefines.push(def);
-
         ret
     }
 
     pub fn dialect(&self, name: &str) -> Option<Ref<Dialect>> {
         self.dialects.get(name).map(|d| d.downgrade())
-    }
-
-    pub fn opview<O: OpView>(&self, operation: Ref<Operation>) -> O {
-        O::from_operation(operation)
     }
 
     pub(crate) fn alloc_operation(&mut self, name: impl Into<String>) -> Ref<Operation> {
@@ -276,7 +260,7 @@ impl DerefMut for InsertionPoint<'_> {
 }
 
 #[macro_export]
-macro_rules! inerstion_point {
+macro_rules! insertion_point {
     ($context:ident, $block:expr) => {
         let mut $context = $crate::ir::InsertionPoint::new(&mut $context, $block);
     };
@@ -376,6 +360,47 @@ impl<'a> OperationBuilder<'a> {
         }
 
         operation
+    }
+}
+
+pub struct OperationBuilderOptions {
+    pub block: Ref<Block>,
+    pub location: Ref<Location>,
+}
+
+pub trait IntoOperationBuilderOptions {
+    fn into(self, context: &mut Context) -> MlirResult<OperationBuilderOptions>;
+}
+
+impl IntoOperationBuilderOptions for () {
+    fn into(self, context: &mut Context) -> MlirResult<OperationBuilderOptions> {
+        let block = context.insertion_point().ok_or_else(|| MlirError::NoInsertionPoint)?;
+        Ok(OperationBuilderOptions { block, location: context.unknown_loc() })
+    }
+}
+
+impl IntoOperationBuilderOptions for Ref<Block> {
+    fn into(self, context: &mut Context) -> MlirResult<OperationBuilderOptions> {
+        Ok(OperationBuilderOptions { block: self, location: context.unknown_loc() })
+    }
+}
+
+impl IntoOperationBuilderOptions for Ref<Location> {
+    fn into(self, context: &mut Context) -> MlirResult<OperationBuilderOptions> {
+        let block = context.insertion_point().ok_or_else(|| MlirError::NoInsertionPoint)?;
+        Ok(OperationBuilderOptions { block, location: self })
+    }
+}
+
+impl IntoOperationBuilderOptions for (Ref<Block>, Ref<Location>) {
+    fn into(self, _context: &mut Context) -> MlirResult<OperationBuilderOptions> {
+        Ok(OperationBuilderOptions { block: self.0, location: self.1 })
+    }
+}
+
+impl IntoOperationBuilderOptions for (Ref<Location>, Ref<Block>) {
+    fn into(self, _context: &mut Context) -> MlirResult<OperationBuilderOptions> {
+        Ok(OperationBuilderOptions { block: self.1, location: self.0 })
     }
 }
 

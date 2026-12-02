@@ -1,8 +1,6 @@
 use crate::{
-    MlirError, MlirResult, Ref,
-    ir::{Block, Context, Dialect, DialectDefine, FunctionType, Location, Op, Operation, RegionKind, Type, Value},
+    MlirError, MlirResult, Ref, ir::{Block, Context, Dialect, DialectDefine, FunctionType, Op, Operation, OperationBuilderOptions, RegionKind, StringAttr, Type, TypeAttr, Value},
 };
-
 pub struct FuncDialect;
 
 impl DialectDefine for FuncDialect {
@@ -12,44 +10,34 @@ impl DialectDefine for FuncDialect {
 
     fn initialize_types(&self, _dialect: Ref<Dialect>, _context: &mut Context) {}
 
-    fn initialize_op_defines(&self, dialect: Ref<Dialect>, context: &mut Context) {
-        context.register_op_define(dialect.clone(), FuncOpDef);
-        context.register_op_define(dialect, ReturnOpDef);
-    }
-}
-
-pub struct FuncOpDef;
-
-impl Op for FuncOpDef {
-    fn name(&self) -> &'static str {
-        "func"
-    }
-}
-
-pub struct ReturnOpDef;
-
-impl Op for ReturnOpDef {
-    fn name(&self) -> &'static str {
-        "return"
-    }
 }
 
 pub struct FuncOp {
     pub name: String,
     pub ftype: Ref<Type>,
-    pub block: Ref<Block>,
+    pub body: Ref<Block>,
+    pub operation: Ref<Operation>,
 }
 
-impl FuncOp {
-    pub const NAME: &'static str = "func.func";
+impl Op for FuncOp {
+    type Args = (String, Ref<Type>);
 
-    pub fn create(
-        context: &mut Context,
-        block: Ref<Block>,
-        name: impl Into<String>,
-        ftype: Ref<Type>,
-        location: Ref<Location>,
-    ) -> MlirResult<Self> {
+    fn from_operation(operation: Ref<Operation>) -> MlirResult<Self> {
+        let name = operation.read()
+            .attributes.get("sym_name").ok_or_else(|| FuncDialectError::NoSymNameInFuncOp.to_mlir_err())?.read()
+            .data_ref::<StringAttr>().ok_or_else(|| FuncDialectError::NoSymNameInFuncOp.to_mlir_err())?
+            .value.clone();
+        let ftype = operation.read()
+            .attributes.get("function_type").ok_or_else(|| FuncDialectError::NoFunctionTypeInFuncOp.to_mlir_err())?.read()
+            .data_ref::<TypeAttr>().ok_or_else(|| FuncDialectError::NoFunctionTypeInFuncOp.to_mlir_err())?
+            .ty.clone();
+        let body = operation.read()
+            .regions.get(0).ok_or_else(|| FuncDialectError::NoRegionInFuncOp.to_mlir_err())?.read()
+            .blocks.get(0).ok_or_else(|| FuncDialectError::NoBlockInFuncOp.to_mlir_err()).cloned()?;
+        Ok(Self { name, ftype, body, operation })
+    }
+
+    fn create_impl(context: &mut Context, (name, ftype) : Self::Args, options: OperationBuilderOptions) -> MlirResult<Self> {
         let (inputs, _outputs) = {
             let ftype_guard = ftype.read();
             let f = ftype_guard
@@ -59,14 +47,14 @@ impl FuncOp {
             (f.inputs.clone(), f.outputs.clone())
         };
 
-        let name = name.into();
         let sym_name = context.string_attr(name.clone());
-
+        let function_type = context.type_attr(ftype.clone());
         let mut builder = context
-            .operation_builder(Self::NAME)
-            .insert_into(block)
-            .location(location)
-            .attribute("sym_name", sym_name);
+            .operation_builder("func.func")
+            .insert_into(options.block)
+            .location(options.location)
+            .attribute("sym_name", sym_name)
+            .attribute("function_type", function_type);
 
         let region = builder.add_region(RegionKind::SSAConfig);
         let body = builder.add_block(region);
@@ -75,54 +63,50 @@ impl FuncOp {
             builder.add_block_argument(body.clone(), input_ty);
         }
 
-        let _operation = builder.build();
-
-        Ok(Self { name, ftype: ftype.clone(), block: body })
+        Ok(Self { operation: builder.build(), name, ftype, body })
     }
-}
-
-pub fn func(context: &mut Context, name: impl Into<String>, ftype: Ref<Type>) -> MlirResult<FuncOp> {
-    let block = context.insertion_point().expect("no insertion point; create an InsertionPoint first");
-    let location = context.unknown_loc();
-    FuncOp::create(context, block, name, ftype, location)
 }
 
 pub struct ReturnOp {
     pub results: Vec<Ref<Value>>,
-    pub ret_op: Ref<Operation>,
+    pub operation: Ref<Operation>,
 }
 
-impl ReturnOp {
-    pub const NAME: &'static str = "func.return";
+impl Op for ReturnOp {
+    type Args = Vec<Ref<Value>>;
 
-    pub fn create(
-        context: &mut Context,
-        block: Ref<Block>,
-        results: impl Into<Vec<Ref<Value>>>,
-        location: Ref<Location>,
-    ) -> MlirResult<Self> {
-        let results = results.into();
+    fn from_operation(operation: Ref<Operation>) -> MlirResult<Self> {
+        let results = operation.read().results.clone();
+        Ok(Self { results, operation })
+    }
+
+    fn create_impl(context: &mut Context, results: Self::Args, options: OperationBuilderOptions) -> MlirResult<Self> {
         let ret_op = context
-            .operation_builder(Self::NAME)
-            .insert_into(block)
-            .location(location)
+            .operation_builder("func.return")
+            .insert_into(options.block)
+            .location(options.location)
             .operands(results.clone())
             .build();
-        Ok(Self { ret_op, results })
+        Ok(Self { operation: ret_op, results })
     }
-}
-
-pub fn ret(context: &mut Context, results: impl Into<Vec<Ref<Value>>>) -> MlirResult<()> {
-    let block = context.insertion_point().expect("no insertion point; create an InsertionPoint first");
-    let location = context.unknown_loc();
-    ReturnOp::create(context, block, results, location)?;
-    Ok(())
 }
 
 #[derive(Debug, thiserror::Error)]
 pub enum FuncDialectError {
     #[error("expect function type, but got {0}")]
     ExpectFunctionType(String),
+
+    #[error("no 'sym_name' in FuncOp")]
+    NoSymNameInFuncOp,
+
+    #[error("no 'function_type' in FuncOp")]
+    NoFunctionTypeInFuncOp,
+
+    #[error("no region in FuncOp")]
+    NoRegionInFuncOp,
+
+    #[error("no block in FuncOp")]
+    NoBlockInFuncOp,
 }
 
 impl FuncDialectError {
@@ -141,7 +125,7 @@ impl Into<MlirError> for FuncDialectError {
 mod tests {
     use super::*;
     use crate::dialects::arith::{self, ArithDialect};
-    use crate::inerstion_point;
+    use crate::insertion_point;
     use crate::ir::{F32Type, Module};
 
     #[test]
@@ -156,18 +140,18 @@ mod tests {
 
         let func_op;
         {
-            inerstion_point!(context, module.body.clone());
-            func_op = func(&mut context, "f", ftype).expect("func");
+            insertion_point!(context, module.body.clone());
+            func_op = FuncOp::create(&mut context, ("f".to_string(), ftype), ()).expect("func");
 
-            let body = func_op.block.clone();
+            let body = func_op.body.clone();
             let args = body.read().arguments.clone();
 
             {
-                inerstion_point!(context, body.clone());
+                insertion_point!(context, body.clone());
                 let x = arith::addf(&mut context, args[0].clone(), args[1].clone());
                 let y = arith::subf(&mut context, args[0].clone(), args[1].clone());
                 let z = arith::mulf(&mut context, x, y);
-                ret(&mut context, [z.clone()]).expect("ret");
+                ReturnOp::create(&mut context, vec![z.clone()], ()).expect("ret");
 
                 let ops = body.read().operations.clone();
                 assert_eq!(ops.len(), 4);
@@ -180,7 +164,7 @@ mod tests {
 
         assert_eq!(func_op.name, "f");
 
-        let body = func_op.block.clone();
+        let body = func_op.body.clone();
         let body_guard = body.read();
         assert_eq!(body_guard.arguments.len(), 2);
         assert_eq!(body_guard.arguments[0].read().ty.read().display(), "f32");
@@ -201,16 +185,4 @@ mod tests {
         assert!(region_guard.owner == module_ops[0]);
     }
 
-    #[test]
-    fn registers_func_opdefines() {
-        let mut context = Context::new();
-        context.register_dialect(FuncDialect);
-
-        let func_dialect = context.dialect("func").expect("func dialect");
-        let defines = context.opdefines.get(&func_dialect).expect("func opdefines");
-        let names: Vec<&'static str> = defines.iter().map(|define| define.read().name()).collect();
-
-        assert!(names.contains(&"func"));
-        assert!(names.contains(&"return"));
-    }
 }

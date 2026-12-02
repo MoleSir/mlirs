@@ -12,7 +12,6 @@ pub struct Dialect {
 pub trait DialectDefine: Any + Send + Sync {
     fn namespace(&self) -> &'static str;
     fn initialize_types(&self, dialect: Ref<Dialect>, context: &mut Context);
-    fn initialize_op_defines(&self, dialect: Ref<Dialect>, context: &mut Context);
 }
 
 impl Dialect {

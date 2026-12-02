@@ -14,6 +14,9 @@ pub enum MlirError {
 
     #[error("dialect {0} happens error: {1}")]
     Dialect(&'static str, String),
+
+    #[error("no insertion point")]
+    NoInsertionPoint,
 }
 
 pub type MlirResult<T> = std::result::Result<T, MlirError>;
