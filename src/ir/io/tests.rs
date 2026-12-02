@@ -1,5 +1,9 @@
 use crate::MlirError;
+use crate::dialects::arith::{self, ArithDialect};
+use crate::insertion_point;
 use crate::ir::io::read::{parse_module, parse_operation};
+use crate::ir::io::write::write_module;
+use crate::ir::{Context, F32Type, Module};
 
 #[test]
 fn parses_documented_sample() {
@@ -192,4 +196,77 @@ fn parses_multiple_result_bindings() {
     assert_eq!(op.results[1].name, "%1");
     assert_eq!(op.results[1].count, 2);
     assert_eq!(op.result_types, vec!["i32", "i64", "f32"]);
+}
+
+#[test]
+fn dumps_manually_built_module() {
+    let mut context = Context::new();
+    context.register_dialect(ArithDialect);
+
+    let module = Module::create(&mut context);
+    insertion_point!(context, module.body.clone());
+
+    let f32_ty = F32Type::create(&mut context);
+    let a = arith::constant(&mut context, f32_ty.clone(), 1.5).expect("constant");
+    let b = arith::constant(&mut context, f32_ty, 2.5).expect("constant");
+    arith::addf(&mut context, a, b).expect("addf");
+
+    let text = module.dump();
+    assert_eq!(
+        text,
+        r#""builtin.module"() ({
+  ^bb0:
+    %0 = "arith.constant"() {value = 1.5 : f32} : () -> f32
+    %1 = "arith.constant"() {value = 2.5 : f32} : () -> f32
+    %2 = "arith.addf"(%0, %1) : (f32, f32) -> f32
+}) : () -> ()
+"#
+    );
+    assert_eq!(write_module(&module), text);
+    assert_eq!(module.to_string(), text);
+    assert_eq!(module.operation.to_string(), text);
+
+    let mut roundtrip_context = Context::new();
+    let roundtrip = Module::parse(&mut roundtrip_context, &text).expect("parse dump");
+    let ops = roundtrip.body.read().operations.clone();
+    assert_eq!(ops.len(), 3);
+    assert_eq!(ops[0].read().name, "arith.constant");
+    assert_eq!(ops[1].read().name, "arith.constant");
+    assert_eq!(ops[2].read().name, "arith.addf");
+    assert!(ops[2].read().operands[0] == ops[0].read().results[0]);
+    assert!(ops[2].read().operands[1] == ops[1].read().results[0]);
+    assert_eq!(ops[2].read().results[0].read().ty.read().display(), "f32");
+    assert_eq!(format!("{}", *ops[2].read()), "%0 = \"arith.addf\"(%1, %2) : (f32, f32) -> f32\n");
+}
+
+#[test]
+fn dumps_multi_results_blocks_and_successors() {
+    let src = r#""builtin.module"() ({
+  ^bb0(%arg0: i1):
+    "test.br"(%arg0)[^bb1] : (i1) -> ()
+  ^bb1:
+    %0:2 = "test.multi"() : () -> (i32, i64)
+    "test.use"(%0#1) : (i64) -> ()
+}) : () -> ()
+"#;
+
+    let mut context = Context::new();
+    let module = Module::parse(&mut context, src).expect("parse module");
+    let text = module.dump();
+    assert_eq!(text, src);
+
+    let mut roundtrip_context = Context::new();
+    let roundtrip = Module::parse(&mut roundtrip_context, &text).expect("parse dump");
+    let blocks = roundtrip.body.read().parent.read().blocks.clone();
+    assert_eq!(blocks.len(), 2);
+
+    let first = blocks[0].read().operations.clone();
+    assert_eq!(first.len(), 1);
+    assert_eq!(first[0].read().name, "test.br");
+    assert!(first[0].read().successors[0] == blocks[1]);
+
+    let second = blocks[1].read().operations.clone();
+    assert_eq!(second.len(), 2);
+    assert_eq!(second[0].read().results.len(), 2);
+    assert!(second[1].read().operands[0] == second[0].read().results[1]);
 }

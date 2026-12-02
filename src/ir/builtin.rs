@@ -238,12 +238,22 @@ impl Module {
         Ok(Self { operation, body })
     }
 
+    pub fn dump(&self) -> String {
+        io::write::write_module(self)
+    }
+
     pub fn operation(&self) -> Ref<Operation> {
         self.operation.clone()
     }
 
     pub fn body(&self) -> Option<Ref<Region>> {
         self.operation.read().regions.first().cloned()
+    }
+}
+
+impl std::fmt::Display for Module {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.dump())
     }
 }
 
