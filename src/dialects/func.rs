@@ -5,6 +5,11 @@ use crate::{
         StringAttr, Type, TypeAttr, Value,
     },
 };
+
+// ====================================================================================== //
+//               FuncDialect
+// ====================================================================================== //
+
 pub struct FuncDialect;
 
 impl DialectDefine for FuncDialect {
@@ -14,6 +19,10 @@ impl DialectDefine for FuncDialect {
 
     fn initialize_types(&self, _dialect: Ref<Dialect>, _context: &mut Context) {}
 }
+
+// ====================================================================================== //
+//               FuncOp
+// ====================================================================================== //
 
 pub struct FuncOp {
     pub name: String,
@@ -93,6 +102,21 @@ impl Op for FuncOp {
     }
 }
 
+impl FuncOp {
+    pub fn argument(&self, index: usize) -> MlirResult<Ref<Value>> {
+        let total_len = self.body.read().arguments.len();
+        self.body.read().arguments
+            .get(index)
+            .cloned()
+            .ok_or_else(|| FuncDialectError::ArgumentIndexOutOfRange(index, total_len))
+            .map_err(|e| e.to_mlir_err())
+    } 
+}
+
+// ====================================================================================== //
+//               ReturnOp
+// ====================================================================================== //
+
 pub struct ReturnOp {
     pub results: Vec<Ref<Value>>,
     pub operation: Ref<Operation>,
@@ -117,6 +141,10 @@ impl Op for ReturnOp {
     }
 }
 
+// ====================================================================================== //
+//               Error
+// ====================================================================================== //
+
 #[derive(Debug, thiserror::Error)]
 pub enum FuncDialectError {
     #[error("expect function type, but got {0}")]
@@ -133,6 +161,9 @@ pub enum FuncDialectError {
 
     #[error("no block in FuncOp")]
     NoBlockInFuncOp,
+
+    #[error("func arguments out of range {0} >= {1}")]
+    ArgumentIndexOutOfRange(usize, usize),
 }
 
 impl FuncDialectError {

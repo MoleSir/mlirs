@@ -116,7 +116,7 @@ pub struct ForOp {
     pub init_args: Vec<Ref<Value>>,
     pub body: Ref<Block>,
     pub induction_variable: Ref<Value>,
-    pub iter_args: Vec<Ref<Value>>,
+    pub inner_iter_args: Vec<Ref<Value>>,
 }
 
 impl ForOp {
@@ -170,7 +170,7 @@ impl Op for ForOp {
 
         let operation = builder.build();
 
-        Ok(Self { operation, lower, upper, step, init_args, body, induction_variable, iter_args })
+        Ok(Self { operation, lower, upper, step, init_args, body, induction_variable, inner_iter_args: iter_args })
     }
 
     fn from_operation(operation: Ref<Operation>) -> MlirResult<Self> {
@@ -209,7 +209,7 @@ impl Op for ForOp {
         let induction_variable = args[0].clone();
         let iter_args = args[1..].to_vec();
 
-        Ok(Self { operation, lower, upper, step, init_args, body, induction_variable, iter_args })
+        Ok(Self { operation, lower, upper, step, init_args, body, induction_variable, inner_iter_args: iter_args })
     }
 }
 
@@ -396,7 +396,7 @@ mod tests {
 
         {
             insertion_point!(context, loop_op.body.clone());
-            let next = arith::addi(&mut context, loop_op.induction_variable.clone(), loop_op.iter_args[0].clone())
+            let next = arith::addi(&mut context, loop_op.induction_variable.clone(), loop_op.inner_iter_args[0].clone())
                 .expect("addi");
             scf::YieldOp::create(&mut context, vec![next], ()).expect("for yield");
         }
@@ -415,7 +415,7 @@ mod tests {
         let body = loop_op.body.read();
         assert_eq!(body.arguments.len(), 2);
         assert!(body.arguments[0] == loop_op.induction_variable);
-        assert!(body.arguments[1] == loop_op.iter_args[0]);
+        assert!(body.arguments[1] == loop_op.inner_iter_args[0]);
         let body_ops = body.operations.clone();
         drop(body);
 
@@ -429,7 +429,7 @@ mod tests {
         assert!(view.upper == loop_op.upper);
         assert!(view.step == loop_op.step);
         assert!(view.init_args == loop_op.init_args);
-        assert!(view.iter_args == loop_op.iter_args);
+        assert!(view.inner_iter_args == loop_op.inner_iter_args);
         assert!(view.induction_variable == loop_op.induction_variable);
     }
 }

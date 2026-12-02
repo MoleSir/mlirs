@@ -87,6 +87,11 @@ impl IntegerType {
     pub const UI32: Self = Self::new_unsigned(32);
     pub const UI64: Self = Self::new_unsigned(64);
 
+    pub fn create(context: &mut Context, data: IntegerType) -> Ref<Type> {
+        let builtin = context.builtin();
+        context.intern_type(builtin, data)
+    }
+
     pub const fn new_signless(bits: u32) -> Self {
         Self { bits, signedness: Signedness::Signless }
     }

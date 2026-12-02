@@ -7,3 +7,4 @@ edition = "2024"
 parking_lot = { version = "0.12", features = ["arc_lock"] }
 thiserror = "2.0"
 nom = "6.0"
+anyhow = "1"
