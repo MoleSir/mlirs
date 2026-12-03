@@ -458,7 +458,7 @@ mod tests {
         let module = Module::create(&mut context);
         insertion_point!(context, module.body.clone());
 
-        let f32_ty = F32Type::create(&mut context);
+        let f32_ty = F32Type::get(&mut context);
         let a = constant(&mut context, f32_ty.clone(), 1.0).expect("constant");
         let b = constant(&mut context, f32_ty, 2.0).expect("constant");
         let sum = addf(&mut context, a.clone(), b.clone()).expect("addf");
@@ -537,7 +537,7 @@ mod tests {
         let module = Module::create(&mut context);
         insertion_point!(context, module.body.clone());
 
-        let f32_ty = F32Type::create(&mut context);
+        let f32_ty = F32Type::get(&mut context);
         let a = constant(&mut context, f32_ty.clone(), 6.0).expect("constant");
         let b = constant(&mut context, f32_ty, 3.0).expect("constant");
 
@@ -624,7 +624,7 @@ mod tests {
 
         let builtin = context.builtin();
         let i1_ty = context.intern_type(builtin, IntegerType::new_signless(1));
-        let f32_ty = F32Type::create(&mut context);
+        let f32_ty = F32Type::get(&mut context);
 
         let condition = constant(&mut context, i1_ty, 1i64).expect("constant");
         let true_value = constant(&mut context, f32_ty.clone(), 1.0).expect("constant");
@@ -650,7 +650,7 @@ mod tests {
         let module = Module::create(&mut context);
         insertion_point!(context, module.body.clone());
 
-        let f32_ty = F32Type::create(&mut context);
+        let f32_ty = F32Type::get(&mut context);
         let a = constant(&mut context, f32_ty.clone(), 1.0).expect("constant");
         let b = constant(&mut context, f32_ty, 2.0).expect("constant");
         let cond = cmpf(&mut context, CmpFPredicate::OGT, a.clone(), b.clone()).expect("cmpf");

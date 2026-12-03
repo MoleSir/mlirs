@@ -1,12 +1,13 @@
 use crate::{
-    MlirError, MlirResult, Ref,
-    ir::{
-        ArrayAttr, Attribute, Block, BoolAttr, Context, DictionaryAttr, FlatSymbolRefAttr, FloatAttr, IntegerAttr,
-        IntoOperationBuilderOptions, Location, OperationBuilderOptions, Region, StringAttr, Type, TypeAttr, UnitAttr,
-        Value,
+    MlirError, MlirResult, Ref, ir::{
+        ArrayAttr, Attribute, Block, BoolAttr, Context, DictionaryAttr, FlatSymbolRefAttr, FloatAttr, IntegerAttr, IntoOperationBuilderOptions, Location, OperationBuilderOptions, Region, RegionKind, StringAttr, Type, TypeAttr, UnitAttr, Value, io, lower,
     },
 };
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, path::Path};
+
+//==========================================================================//
+// Operation
+//==========================================================================//
 
 #[derive(Default)]
 pub struct Operation {
@@ -108,6 +109,125 @@ impl Operation {
     }
 }
 
+//==========================================================================//
+// Op Api
+//==========================================================================//
+
+pub trait Op: Sized {
+    type Args: Sized;
+
+    fn from_operation(operation: Ref<Operation>) -> MlirResult<Self>;
+
+    fn create(context: &mut Context, args: Self::Args, options: impl IntoOperationBuilderOptions) -> MlirResult<Self> {
+        let options = options.into(context)?;
+        Self::create_impl(context, args, options)
+    }
+
+    fn create_impl(context: &mut Context, args: Self::Args, options: OperationBuilderOptions) -> MlirResult<Self>;
+}
+
+//==========================================================================//
+// Module Op
+//==========================================================================//
+
+#[derive(Clone)]
+pub struct Module {
+    pub operation: Ref<Operation>,
+    pub body: Ref<Block>,
+}
+
+impl Op for Module {
+    type Args = ();
+
+    fn from_operation(operation: Ref<Operation>) -> MlirResult<Self> {
+        let body = operation.read().get_region(0)?.read().get_block(0)?.clone();
+        Ok(Self { operation, body })
+    }
+
+    fn create_impl(context: &mut Context, _args: Self::Args, _options: OperationBuilderOptions) -> MlirResult<Self> {
+        let mut builder = context.operation_builder("builtin.module");
+        let region = builder.add_region(RegionKind::Graph);
+        let body = builder.add_block(region);
+        let operation = builder.build();
+        Ok(Self { operation, body })
+    }
+}
+
+impl Module {
+    pub fn create(context: &mut Context) -> Self {
+        let mut builder = context.operation_builder("builtin.module");
+        let region = builder.add_region(RegionKind::Graph);
+        let body = builder.add_block(region);
+        let operation = builder.build();
+        Self { operation, body }
+    }
+
+    /// 从 generic MLIR 文本解析，并 lower 成 IR
+    pub fn parse(context: &mut Context, source: &str) -> MlirResult<Self> {
+        let ast = io::read::parse_module(source)?;
+        let mut operations = lower::lower_module(&ast, context)?;
+
+        // 顶层必须恰好是一个 builtin.module
+        if operations.len() != 1 {
+            return Err(MlirError::InvalidModule(format!(
+                "expected exactly one top-level operation, found {}",
+                operations.len()
+            )));
+        }
+
+        Self::from_operation(operations.remove(0))
+    }
+
+    pub fn from_file(context: &mut Context, path: impl AsRef<Path>) -> MlirResult<Self> {
+        let source = std::fs::read_to_string(path)?;
+        Self::parse(context, &source)
+    }
+
+    pub fn from_operation(operation: Ref<Operation>) -> MlirResult<Self> {
+        let name = operation.read().name.clone();
+        if name != "builtin.module" {
+            return Err(MlirError::InvalidModule(format!("expected `builtin.module`, found `{name}`")));
+        }
+
+        // module 必须有一个 region 和一个 body block
+        let region = {
+            let op = operation.read();
+            op.regions
+                .first()
+                .cloned()
+                .ok_or_else(|| MlirError::InvalidModule("module has no region".to_string()))?
+        };
+        let body = {
+            let region = region.read();
+            region
+                .blocks
+                .first()
+                .cloned()
+                .ok_or_else(|| MlirError::InvalidModule("module has no body block".to_string()))?
+        };
+
+        Ok(Self { operation, body })
+    }
+
+    pub fn dump(&self) -> String {
+        io::write::write_module(self)
+    }
+
+    pub fn operation(&self) -> Ref<Operation> {
+        self.operation.clone()
+    }
+
+    pub fn body(&self) -> Option<Ref<Region>> {
+        self.operation.read().regions.first().cloned()
+    }
+}
+
+impl std::fmt::Display for Module {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.dump())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -117,7 +237,7 @@ mod tests {
         let mut context = Context::new();
         let builtin = context.builtin();
         let i32_ty = context.intern_type(builtin, IntegerType::I32);
-        let f32_ty = F32Type::create(&mut context);
+        let f32_ty = F32Type::get(&mut context);
 
         let unit = context.attr_unit();
         let false_attr = context.attr_bool(false);
@@ -171,17 +291,4 @@ mod tests {
             _ => panic!("expected AttrTypeMismatch"),
         }
     }
-}
-
-pub trait Op: Sized {
-    type Args: Sized;
-
-    fn from_operation(operation: Ref<Operation>) -> MlirResult<Self>;
-
-    fn create(context: &mut Context, args: Self::Args, options: impl IntoOperationBuilderOptions) -> MlirResult<Self> {
-        let options = options.into(context)?;
-        Self::create_impl(context, args, options)
-    }
-
-    fn create_impl(context: &mut Context, args: Self::Args, options: OperationBuilderOptions) -> MlirResult<Self>;
 }

@@ -346,7 +346,7 @@ mod tests {
         context.register_dialect(ScfDialect);
 
         let module = Module::create(&mut context);
-        let f32_ty = F32Type::create(&mut context);
+        let f32_ty = F32Type::get(&mut context);
 
         {
             insertion_point!(context, module.body.clone());

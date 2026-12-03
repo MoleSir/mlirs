@@ -206,7 +206,7 @@ fn dumps_manually_built_module() {
     let module = Module::create(&mut context);
     insertion_point!(context, module.body.clone());
 
-    let f32_ty = F32Type::create(&mut context);
+    let f32_ty = F32Type::get(&mut context);
     let a = arith::constant(&mut context, f32_ty.clone(), 1.5).expect("constant");
     let b = arith::constant(&mut context, f32_ty, 2.5).expect("constant");
     arith::addf(&mut context, a, b).expect("addf");

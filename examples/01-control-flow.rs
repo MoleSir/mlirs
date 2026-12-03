@@ -13,8 +13,8 @@ fn main() -> anyhow::Result<()> {
 fn module1() -> anyhow::Result<()> {
     let mut ctx = Context::new();
     let module = Module::create(&mut ctx);
-    let f32 = F32Type::create(&mut ctx);
-    let ftype = FunctionType::create(&mut ctx, [f32.clone(), f32.clone()], [f32.clone()]);
+    let f32 = F32Type::get(&mut ctx);
+    let ftype = FunctionType::get(&mut ctx, [f32.clone(), f32.clone()], [f32.clone()]);
 
     {
         insertion_point!(ctx, module.body.clone());
@@ -50,8 +50,8 @@ fn module1() -> anyhow::Result<()> {
 fn module2() -> anyhow::Result<()> {
     let mut ctx = Context::new();
     let module = Module::create(&mut ctx);
-    let i32 = IntegerType::create(&mut ctx, IntegerType::I32);
-    let ftype = FunctionType::create(&mut ctx, [i32.clone()], [i32.clone()]);
+    let i32 = IntegerType::get_i32(&mut ctx);
+    let ftype = FunctionType::get(&mut ctx, [i32.clone()], [i32.clone()]);
 
     {
         insertion_point!(ctx, module.body.clone());
@@ -88,3 +88,32 @@ fn module2() -> anyhow::Result<()> {
 
     Ok(())
 }
+
+// fn module3() -> anyhow::Result<()> {
+//     let mut ctx = Context::new();
+//     let module = Module::create(&mut ctx);
+//     let f32 = F32Type::get(&mut ctx);
+
+//     #[mlirs::func_op(ctx, [f32, f32], [f32])]
+//     fn max(a: Ref<Value>, b: Ref<Value>) -> MlirResult<Ref<Value>> {
+//         let cond = arith::cmpf(&mut ctx, CmpFPredicate::OGT, a.clone(), b.clone())?;
+//         let ifop = scf::IfOp::create(&mut ctx, (cond.clone(), vec![f32.clone()], true), ())?;
+//         {
+//             insertion_point!(ctx, ifop.then_block.clone());
+//             let c = arith::addf(&mut ctx, a.clone(), b.clone())?;
+//             scf::YieldOp::create(&mut ctx, vec![c], ())?;
+//         }
+
+//         {
+//             insertion_point!(ctx, ifop.else_block.clone().unwrap());
+//             scf::YieldOp::create(&mut ctx, vec![a], ())?;
+//         }
+
+//         let ret = func::ReturnOp::create(&mut ctx, ifop.results(), ())?;
+//         Ok(ret.results[0].clone())
+//     }
+
+//     println!("{}", module);
+
+//     Ok(())
+// }

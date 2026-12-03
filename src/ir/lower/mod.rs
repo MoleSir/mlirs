@@ -9,7 +9,8 @@ use std::collections::{BTreeMap, HashMap};
 use crate::{
     MlirResult, Own, Ref,
     ir::{
-        Attribute, Block, Context, F32Type, IntegerType, Location, Operation, Region, RegionKind, Type, Value,
+        Attribute, Block, Context, Dim, F32Type, IndexType, IntegerType, Location, MemRefType, Operation, Region,
+        RegionKind, TensorType, Type, Value,
         io::{self, NamedAttribute},
     },
 };
@@ -177,6 +178,24 @@ impl<'a> Lowerer<'a> {
 
         if raw == "f32" {
             return Ok(self.context.intern_type(builtin, F32Type));
+        }
+
+        if raw == "index" {
+            return Ok(self.context.intern_type(builtin, IndexType));
+        }
+
+        if let Some(inner) = raw.strip_prefix("tensor<").and_then(|inner| inner.strip_suffix('>')) {
+            let (shape, element) = split_shaped_inner(inner)
+                .ok_or_else(|| LowerError::UnsupportedType(raw.to_string()))?;
+            let element = self.lower_type(element)?;
+            return Ok(self.context.intern_type(builtin, TensorType::new(element, shape)));
+        }
+
+        if let Some(inner) = raw.strip_prefix("memref<").and_then(|inner| inner.strip_suffix('>')) {
+            let (shape, element) = split_shaped_inner(inner)
+                .ok_or_else(|| LowerError::UnsupportedType(raw.to_string()))?;
+            let element = self.lower_type(element)?;
+            return Ok(self.context.intern_type(builtin, MemRefType::new(element, shape)));
         }
 
         if let Some(bits) = raw.strip_prefix("si").and_then(parse_u32) {
@@ -352,6 +371,25 @@ fn bind_result_names(bindings: &[io::ResultBinding<'_>], result_count: usize) ->
 
 fn parse_u32(raw: &str) -> Option<u32> {
     raw.parse().ok()
+}
+
+fn split_shaped_inner(inner: &str) -> Option<(Vec<Dim>, &str)> {
+    let mut shape = Vec::new();
+    let mut rest = inner;
+
+    while let Some((token, after)) = rest.split_once('x') {
+        let dim = if token == "?" {
+            Dim::Dynamic
+        } else if !token.is_empty() && token.chars().all(|c| c.is_ascii_digit()) {
+            Dim::Value(token.parse().ok()?)
+        } else {
+            break;
+        };
+        shape.push(dim);
+        rest = after;
+    }
+
+    if rest.is_empty() { None } else { Some((shape, rest)) }
 }
 
 // 如果 raw 是 open...close 包起来的，返回里面的内容

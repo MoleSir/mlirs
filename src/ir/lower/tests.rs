@@ -129,3 +129,23 @@ fn reports_operand_type_count_mismatch() {
         Err(other) => panic!("unexpected error: {other}"),
     }
 }
+
+#[test]
+fn lowers_shaped_and_index_types() {
+    let src = r#""builtin.module"() ({
+      ^bb0:
+        %0, %1 = "test.shaped"() : () -> (tensor<2x?xf32>, memref<?x4xi32>)
+        %2, %3 = "test.more"() : () -> (index, tensor<index>)
+    }) : () -> ()"#;
+    let (_context, top) = lower(src);
+    let block = first_block(&top[0]);
+    let ops = block.read().operations.clone();
+
+    let shaped = ops[0].read();
+    assert_eq!(shaped.results[0].read().ty.read().display(), "tensor<2x?xf32>");
+    assert_eq!(shaped.results[1].read().ty.read().display(), "memref<?x4xi32>");
+
+    let more = ops[1].read();
+    assert_eq!(more.results[0].read().ty.read().display(), "index");
+    assert_eq!(more.results[1].read().ty.read().display(), "tensor<index>");
+}

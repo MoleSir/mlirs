@@ -243,8 +243,8 @@ mod tests {
         context.register_dialect(FuncDialect);
 
         let module = Module::create(&mut context);
-        let f32_ty = F32Type::create(&mut context);
-        let ftype = FunctionType::create(&mut context, [f32_ty.clone(), f32_ty.clone()], [f32_ty]);
+        let f32_ty = F32Type::get(&mut context);
+        let ftype = FunctionType::get(&mut context, [f32_ty.clone(), f32_ty.clone()], [f32_ty]);
 
         let function;
         {
@@ -300,8 +300,8 @@ mod tests {
         context.register_dialect(FuncDialect);
 
         let module = Module::create(&mut context);
-        let f32_ty = F32Type::create(&mut context);
-        let ftype = FunctionType::create(&mut context, [f32_ty.clone()], [f32_ty.clone()]);
+        let f32_ty = F32Type::get(&mut context);
+        let ftype = FunctionType::get(&mut context, [f32_ty.clone()], [f32_ty.clone()]);
 
         let call_op;
         {
