@@ -1,5 +1,11 @@
-use std::{collections::BTreeMap, ops::{Deref, DerefMut}};
-use crate::{MlirError, MlirResult, Ref, ir::{Attribute, Block, Context, Location, Operation, Region, RegionKind, Type, Value}};
+use crate::{
+    MlirError, MlirResult, Ref,
+    ir::{Attribute, Block, Context, Location, Operation, Region, RegionKind, Type, Value},
+};
+use std::{
+    collections::BTreeMap,
+    ops::{Deref, DerefMut},
+};
 
 impl Context {
     pub fn operation_builder<'a>(&'a mut self, name: impl Into<String>) -> OperationBuilder<'a> {

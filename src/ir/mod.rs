@@ -1,12 +1,12 @@
+mod attribute;
+mod build;
+mod dialect;
 #[allow(dead_code)]
 pub(crate) mod io;
 #[allow(dead_code)]
 pub(crate) mod lower;
-mod attribute;
-mod dialect;
 mod operation;
 mod typee;
-mod build;
 
 use crate::{MlirError, MlirResult, Own, Ref};
 use std::any::Any;
@@ -14,10 +14,10 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 pub use attribute::*;
+pub use build::*;
 pub use dialect::*;
 pub use operation::*;
 pub use typee::*;
-pub use build::*;
 
 // ====================================================================================== //
 //               Context
@@ -182,7 +182,6 @@ impl Context {
         ret
     }
 }
-
 
 // ====================================================================================== //
 //               Region & Block

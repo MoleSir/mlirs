@@ -1,6 +1,9 @@
+use crate::{
+    Ref,
+    ir::{Context, Dialect, Type},
+};
 use std::any::Any;
 use std::collections::BTreeMap;
-use crate::{Ref, ir::{Context, Dialect, Type}};
 
 // ====================================================================================== //
 //               API

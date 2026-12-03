@@ -1,7 +1,8 @@
-use std::{any::Any, sync::Arc, path::Path};
 use crate::{
-    MlirResult, Ref, ir::{Context, F32Type, IndexType, IntegerType, Location, LocationData, Module, Type},
+    MlirResult, Ref,
+    ir::{Context, F32Type, IndexType, IntegerType, Location, LocationData, Module, Type},
 };
+use std::{any::Any, path::Path, sync::Arc};
 
 //==========================================================================//
 // API

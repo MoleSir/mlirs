@@ -1,6 +1,9 @@
 use crate::{
-    MlirError, MlirResult, Ref, ir::{
-        ArrayAttr, Attribute, Block, BoolAttr, Context, DictionaryAttr, FlatSymbolRefAttr, FloatAttr, IntegerAttr, IntoOperationBuilderOptions, Location, OperationBuilderOptions, Region, RegionKind, StringAttr, Type, TypeAttr, UnitAttr, Value, io, lower,
+    MlirError, MlirResult, Ref,
+    ir::{
+        ArrayAttr, Attribute, Block, BoolAttr, Context, DictionaryAttr, FlatSymbolRefAttr, FloatAttr, IntegerAttr,
+        IntoOperationBuilderOptions, Location, OperationBuilderOptions, Region, RegionKind, StringAttr, Type, TypeAttr,
+        UnitAttr, Value, io, lower,
     },
 };
 use std::{collections::BTreeMap, path::Path};

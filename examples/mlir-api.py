@@ -1,5 +1,5 @@
 from mlir.ir import RankedTensorType, ShapedType, F32Type, IntegerType, StringAttr
-from mlir.dialects import func
+from mlir.dialects import func, tensor
 
 
 func.call()
@@ -10,3 +10,8 @@ RankedTensorType.shape
 
 IntegerType.get()
 IntegerType.get_signed()
+
+tensor.ExtractOp
+tensor.InsertOp
+
+tensor.extract()

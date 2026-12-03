@@ -1,6 +1,9 @@
-use std::any::Any;
-use crate::{Ref, ir::{Context, Dialect}};
+use crate::{
+    Ref,
+    ir::{Context, Dialect},
+};
 use paste::paste;
+use std::any::Any;
 
 // ====================================================================================== //
 //               Api
@@ -106,13 +109,13 @@ impl IntegerType {
     define_integer_type!(i16, I16, Signedness::Signless, 16);
     define_integer_type!(i32, I32, Signedness::Signless, 32);
     define_integer_type!(i64, I64, Signedness::Signless, 64);
-    
+
     define_integer_type!(si1, SI1, Signedness::Signed, 1);
     define_integer_type!(si8, SI8, Signedness::Signed, 8);
     define_integer_type!(si16, SI16, Signedness::Signed, 16);
     define_integer_type!(si32, SI32, Signedness::Signed, 32);
     define_integer_type!(si64, SI64, Signedness::Signed, 64);
-    
+
     define_integer_type!(ui1, UI1, Signedness::Unsigned, 1);
     define_integer_type!(ui8, UI8, Signedness::Unsigned, 8);
     define_integer_type!(ui16, UI16, Signedness::Unsigned, 16);
@@ -142,7 +145,7 @@ impl IntegerType {
     pub fn get_data(context: &mut Context, data: Self) -> Ref<Type> {
         let builtin = context.builtin();
         context.intern_type(builtin, data)
-    }    
+    }
 }
 
 impl IntegerType {

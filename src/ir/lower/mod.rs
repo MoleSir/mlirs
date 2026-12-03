@@ -185,15 +185,15 @@ impl<'a> Lowerer<'a> {
         }
 
         if let Some(inner) = raw.strip_prefix("tensor<").and_then(|inner| inner.strip_suffix('>')) {
-            let (shape, element) = split_shaped_inner(inner)
-                .ok_or_else(|| LowerError::UnsupportedType(raw.to_string()))?;
+            let (shape, element) =
+                split_shaped_inner(inner).ok_or_else(|| LowerError::UnsupportedType(raw.to_string()))?;
             let element = self.lower_type(element)?;
             return Ok(self.context.intern_type(builtin, TensorType::new(element, shape)));
         }
 
         if let Some(inner) = raw.strip_prefix("memref<").and_then(|inner| inner.strip_suffix('>')) {
-            let (shape, element) = split_shaped_inner(inner)
-                .ok_or_else(|| LowerError::UnsupportedType(raw.to_string()))?;
+            let (shape, element) =
+                split_shaped_inner(inner).ok_or_else(|| LowerError::UnsupportedType(raw.to_string()))?;
             let element = self.lower_type(element)?;
             return Ok(self.context.intern_type(builtin, MemRefType::new(element, shape)));
         }
