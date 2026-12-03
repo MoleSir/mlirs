@@ -1,5 +1,5 @@
 use crate::{
-    MlirError, MlirResult, Ref,
+    IntoRef, MlirError, MlirResult, Ref,
     ir::{
         Attribute, Context, Dialect, DialectDefine, IntegerAttr, IntegerType, Op, Operation, OperationBuilderOptions,
         Type, Value,
@@ -59,8 +59,12 @@ macro_rules! define_binary_op {
             }
         }
 
-        pub fn $fn(context: &mut Context, lhs: Ref<Value>, rhs: Ref<Value>) -> MlirResult<Ref<Value>> {
-            Ok(<$view as Op>::create(context, (lhs, rhs), ())?.result())
+        pub fn $fn(
+            context: &mut Context,
+            lhs: impl IntoRef<Value>,
+            rhs: impl IntoRef<Value>,
+        ) -> MlirResult<Ref<Value>> {
+            Ok(<$view as Op>::create(context, (lhs.into_ref(), rhs.into_ref()), ())?.result())
         }
     };
 }
@@ -114,8 +118,8 @@ macro_rules! define_unary_op {
             }
         }
 
-        pub fn $fn(context: &mut Context, operand: Ref<Value>) -> MlirResult<Ref<Value>> {
-            Ok(<$view as Op>::create(context, operand, ())?.result())
+        pub fn $fn(context: &mut Context, operand: impl IntoRef<Value>) -> MlirResult<Ref<Value>> {
+            Ok(<$view as Op>::create(context, operand.into_ref(), ())?.result())
         }
     };
 }
@@ -396,12 +400,12 @@ impl ConstantValue for bool {
     }
 }
 
-pub fn constant_attr(context: &mut Context, value: Ref<Attribute>) -> MlirResult<Ref<Value>> {
-    Ok(<ConstantOp as Op>::create(context, value, ())?.result())
+pub fn constant_attr(context: &mut Context, value: impl IntoRef<Attribute>) -> MlirResult<Ref<Value>> {
+    Ok(<ConstantOp as Op>::create(context, value.into_ref(), ())?.result())
 }
 
-pub fn constant<T: ConstantValue>(context: &mut Context, ty: Ref<Type>, value: T) -> MlirResult<Ref<Value>> {
-    let attr = value.into_attr(context, ty);
+pub fn constant<T: ConstantValue>(context: &mut Context, ty: impl IntoRef<Type>, value: T) -> MlirResult<Ref<Value>> {
+    let attr = value.into_attr(context, ty.into_ref());
     constant_attr(context, attr)
 }
 
@@ -461,7 +465,7 @@ mod tests {
         let f32_ty = F32Type::get(&mut context);
         let a = constant(&mut context, f32_ty.clone(), 1.0).expect("constant");
         let b = constant(&mut context, f32_ty, 2.0).expect("constant");
-        let sum = addf(&mut context, a.clone(), b.clone()).expect("addf");
+        let sum = addf(&mut context, &a, &b).expect("addf");
 
         let module_op = module.operation();
         let regions = module_op.read().regions.clone();

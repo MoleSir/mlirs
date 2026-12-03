@@ -1,5 +1,5 @@
 use crate::{
-    MlirError, MlirResult, Ref,
+    IntoRef, MlirError, MlirResult, Ref,
     ir::{
         Block, Context, Dialect, DialectDefine, FunctionType, Op, Operation, OperationBuilderOptions, RegionKind, Type,
         Value,
@@ -180,25 +180,29 @@ impl Op for CallOp {
     }
 }
 
-pub fn func_op(context: &mut Context, name: impl Into<String>, ftype: Ref<Type>) -> MlirResult<FuncOp> {
-    <FuncOp as Op>::create(context, (name.into(), ftype), ())
+pub fn func_op(context: &mut Context, name: impl Into<String>, ftype: impl IntoRef<Type>) -> MlirResult<FuncOp> {
+    <FuncOp as Op>::create(context, (name.into(), ftype.into_ref()), ())
 }
 
-pub fn return_(context: &mut Context, results: impl IntoIterator<Item = Ref<Value>>) -> MlirResult<ReturnOp> {
-    <ReturnOp as Op>::create(context, results.into_iter().collect(), ())
+pub fn return_<I>(context: &mut Context, results: I) -> MlirResult<ReturnOp>
+where
+    I: IntoIterator,
+    I::Item: IntoRef<Value>,
+{
+    let results = results.into_iter().map(|value| value.into_ref()).collect();
+    <ReturnOp as Op>::create(context, results, ())
 }
 
-pub fn call(
-    context: &mut Context,
-    callee: impl Into<String>,
-    operands: impl IntoIterator<Item = Ref<Value>>,
-    result_types: impl IntoIterator<Item = Ref<Type>>,
-) -> MlirResult<CallOp> {
-    <CallOp as Op>::create(
-        context,
-        (callee.into(), operands.into_iter().collect(), result_types.into_iter().collect()),
-        (),
-    )
+pub fn call<O, R>(context: &mut Context, callee: impl Into<String>, operands: O, result_types: R) -> MlirResult<CallOp>
+where
+    O: IntoIterator,
+    O::Item: IntoRef<Value>,
+    R: IntoIterator,
+    R::Item: IntoRef<Type>,
+{
+    let operands = operands.into_iter().map(|value| value.into_ref()).collect();
+    let result_types = result_types.into_iter().map(|ty| ty.into_ref()).collect();
+    <CallOp as Op>::create(context, (callee.into(), operands, result_types), ())
 }
 
 // ====================================================================================== //

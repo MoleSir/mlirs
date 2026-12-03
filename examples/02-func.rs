@@ -14,7 +14,8 @@ fn main() -> anyhow::Result<()> {
 
     let f32_ty = ctx.type_f32();
 
-    mlirs::func_op!(ctx, 
+    mlirs::func_op!(
+        ctx,
         fn max(a: f32_ty, b: f32_ty) -> MlirResult<f32_ty> {
             let cond = arith::cmpf(&mut ctx, CmpFPredicate::OGT, a.clone(), b.clone())?;
             let if_op = scf::if_op(&mut ctx, cond, [f32_ty.clone()], true)?;

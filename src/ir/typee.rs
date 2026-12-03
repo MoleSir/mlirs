@@ -1,5 +1,5 @@
 use crate::{
-    Ref,
+    IntoRef, Ref,
     ir::{Context, Dialect},
 };
 use paste::paste;
@@ -224,11 +224,15 @@ impl FunctionType {
         Self { inputs: inputs.into(), outputs: outputs.into() }
     }
 
-    pub fn get(
-        context: &mut Context,
-        inputs: impl Into<Vec<Ref<Type>>>,
-        outputs: impl Into<Vec<Ref<Type>>>,
-    ) -> Ref<Type> {
+    pub fn get<I, O>(context: &mut Context, inputs: I, outputs: O) -> Ref<Type>
+    where
+        I: IntoIterator,
+        I::Item: IntoRef<Type>,
+        O: IntoIterator,
+        O::Item: IntoRef<Type>,
+    {
+        let inputs: Vec<Ref<Type>> = inputs.into_iter().map(|ty| ty.into_ref()).collect();
+        let outputs: Vec<Ref<Type>> = outputs.into_iter().map(|ty| ty.into_ref()).collect();
         let builtin = context.builtin();
         context.intern_type(builtin, FunctionType::new(inputs, outputs))
     }
@@ -383,9 +387,9 @@ impl TensorType {
         Self { element, shape: shape.into() }
     }
 
-    pub fn get(context: &mut Context, element: Ref<Type>, shape: impl Into<Shape>) -> Ref<Type> {
+    pub fn get(context: &mut Context, element: impl IntoRef<Type>, shape: impl Into<Shape>) -> Ref<Type> {
         let builtin = context.builtin();
-        context.intern_type(builtin, Self::new(element, shape))
+        context.intern_type(builtin, Self::new(element.into_ref(), shape))
     }
 
     pub fn rank(&self) -> usize {
@@ -420,9 +424,9 @@ impl MemRefType {
         Self { element, shape: shape.into() }
     }
 
-    pub fn get(context: &mut Context, element: Ref<Type>, shape: impl Into<Shape>) -> Ref<Type> {
+    pub fn get(context: &mut Context, element: impl IntoRef<Type>, shape: impl Into<Shape>) -> Ref<Type> {
         let builtin = context.builtin();
-        context.intern_type(builtin, Self::new(element, shape))
+        context.intern_type(builtin, Self::new(element.into_ref(), shape))
     }
 
     pub fn rank(&self) -> usize {
@@ -499,19 +503,21 @@ impl Context {
         IntegerType::get(self, signedness, bits)
     }
 
-    pub fn type_function(
-        &mut self,
-        inputs: impl Into<Vec<Ref<Type>>>,
-        outputs: impl Into<Vec<Ref<Type>>>,
-    ) -> Ref<Type> {
+    pub fn type_function<I, O>(&mut self, inputs: I, outputs: O) -> Ref<Type>
+    where
+        I: IntoIterator,
+        I::Item: IntoRef<Type>,
+        O: IntoIterator,
+        O::Item: IntoRef<Type>,
+    {
         FunctionType::get(self, inputs, outputs)
     }
 
-    pub fn type_tensor(&mut self, element: Ref<Type>, shape: impl Into<Shape>) -> Ref<Type> {
+    pub fn type_tensor(&mut self, element: impl IntoRef<Type>, shape: impl Into<Shape>) -> Ref<Type> {
         TensorType::get(self, element, shape)
     }
 
-    pub fn type_memref(&mut self, element: Ref<Type>, shape: impl Into<Shape>) -> Ref<Type> {
+    pub fn type_memref(&mut self, element: impl IntoRef<Type>, shape: impl Into<Shape>) -> Ref<Type> {
         MemRefType::get(self, element, shape)
     }
 }

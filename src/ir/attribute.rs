@@ -1,5 +1,5 @@
 use crate::{
-    Ref,
+    IntoRef, Ref,
     ir::{Context, Dialect, Type},
 };
 use std::any::Any;
@@ -123,9 +123,9 @@ impl IntegerAttr {
         Self { value, ty }
     }
 
-    pub fn get(context: &mut Context, value: i64, ty: Ref<Type>) -> Ref<Attribute> {
+    pub fn get(context: &mut Context, value: i64, ty: impl IntoRef<Type>) -> Ref<Attribute> {
         let builtin = context.builtin();
-        context.intern_attr(builtin, Self::new(value, ty))
+        context.intern_attr(builtin, Self::new(value, ty.into_ref()))
     }
 }
 
@@ -158,9 +158,9 @@ impl FloatAttr {
         Self { value, ty }
     }
 
-    pub fn get(context: &mut Context, value: f64, ty: Ref<Type>) -> Ref<Attribute> {
+    pub fn get(context: &mut Context, value: f64, ty: impl IntoRef<Type>) -> Ref<Attribute> {
         let builtin = context.builtin();
-        context.intern_attr(builtin, Self::new(value, ty))
+        context.intern_attr(builtin, Self::new(value, ty.into_ref()))
     }
 }
 
@@ -254,9 +254,9 @@ impl TypeAttr {
         Self { ty }
     }
 
-    pub fn get(context: &mut Context, ty: Ref<Type>) -> Ref<Attribute> {
+    pub fn get(context: &mut Context, ty: impl IntoRef<Type>) -> Ref<Attribute> {
         let builtin = context.builtin();
-        context.intern_attr(builtin, Self::new(ty))
+        context.intern_attr(builtin, Self::new(ty.into_ref()))
     }
 }
 
@@ -346,11 +346,11 @@ impl Context {
         BoolAttr::get(self, value)
     }
 
-    pub fn attr_integer(&mut self, value: i64, ty: Ref<Type>) -> Ref<Attribute> {
+    pub fn attr_integer(&mut self, value: i64, ty: impl IntoRef<Type>) -> Ref<Attribute> {
         IntegerAttr::get(self, value, ty)
     }
 
-    pub fn attr_float(&mut self, value: f64, ty: Ref<Type>) -> Ref<Attribute> {
+    pub fn attr_float(&mut self, value: f64, ty: impl IntoRef<Type>) -> Ref<Attribute> {
         FloatAttr::get(self, value, ty)
     }
 
@@ -362,7 +362,7 @@ impl Context {
         FlatSymbolRefAttr::get(self, value)
     }
 
-    pub fn attr_type(&mut self, ty: Ref<Type>) -> Ref<Attribute> {
+    pub fn attr_type(&mut self, ty: impl IntoRef<Type>) -> Ref<Attribute> {
         TypeAttr::get(self, ty)
     }
 

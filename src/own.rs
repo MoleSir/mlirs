@@ -49,6 +49,28 @@ impl<T> Ref<T> {
     }
 }
 
+pub trait IntoRef<T> {
+    fn into_ref(self) -> Ref<T>;
+}
+
+impl<T> IntoRef<T> for Ref<T> {
+    fn into_ref(self) -> Ref<T> {
+        self
+    }
+}
+
+impl<T> IntoRef<T> for &Ref<T> {
+    fn into_ref(self) -> Ref<T> {
+        self.clone()
+    }
+}
+
+impl<T> From<&Ref<T>> for Ref<T> {
+    fn from(value: &Ref<T>) -> Self {
+        value.clone()
+    }
+}
+
 impl<T: Sized> PartialEq for Ref<T> {
     fn eq(&self, other: &Self) -> bool {
         std::ptr::eq(self.0.as_ptr(), other.0.as_ptr())

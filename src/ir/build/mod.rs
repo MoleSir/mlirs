@@ -1,5 +1,5 @@
 use crate::{
-    MlirError, MlirResult, Ref,
+    IntoRef, MlirError, MlirResult, Ref,
     ir::{Attribute, Block, Context, Location, Operation, Region, RegionKind, Type, Value},
 };
 use std::{
@@ -73,38 +73,46 @@ pub struct OperationBuilder<'a> {
 }
 
 impl<'a> OperationBuilder<'a> {
-    pub fn insert_into(mut self, block: Ref<Block>) -> Self {
-        self.parent = Some(block);
+    pub fn insert_into(mut self, block: impl IntoRef<Block>) -> Self {
+        self.parent = Some(block.into_ref());
         self
     }
 
-    pub fn location(mut self, location: Ref<Location>) -> Self {
-        self.location = Some(location);
+    pub fn location(mut self, location: impl IntoRef<Location>) -> Self {
+        self.location = Some(location.into_ref());
         self
     }
 
-    pub fn operand(mut self, operand: Ref<Value>) -> Self {
-        self.operands.push(operand);
+    pub fn operand(mut self, operand: impl IntoRef<Value>) -> Self {
+        self.operands.push(operand.into_ref());
         self
     }
 
-    pub fn operands(mut self, operands: impl IntoIterator<Item = Ref<Value>>) -> Self {
-        self.operands.extend(operands);
+    pub fn operands<I>(mut self, operands: I) -> Self
+    where
+        I: IntoIterator,
+        I::Item: IntoRef<Value>,
+    {
+        self.operands.extend(operands.into_iter().map(|operand| operand.into_ref()));
         self
     }
 
-    pub fn result_type(mut self, ty: Ref<Type>) -> Self {
-        self.result_types.push(ty);
+    pub fn result_type(mut self, ty: impl IntoRef<Type>) -> Self {
+        self.result_types.push(ty.into_ref());
         self
     }
 
-    pub fn result_types(mut self, types: impl IntoIterator<Item = Ref<Type>>) -> Self {
-        self.result_types.extend(types);
+    pub fn result_types<I>(mut self, types: I) -> Self
+    where
+        I: IntoIterator,
+        I::Item: IntoRef<Type>,
+    {
+        self.result_types.extend(types.into_iter().map(|ty| ty.into_ref()));
         self
     }
 
-    pub fn attribute(mut self, name: impl Into<String>, value: Ref<Attribute>) -> Self {
-        self.attributes.insert(name.into(), value);
+    pub fn attribute(mut self, name: impl Into<String>, value: impl IntoRef<Attribute>) -> Self {
+        self.attributes.insert(name.into(), value.into_ref());
         self
     }
 

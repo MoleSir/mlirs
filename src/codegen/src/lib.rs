@@ -2,16 +2,14 @@ use proc_macro::TokenStream;
 use proc_macro2::{Literal, TokenStream as TokenStream2};
 use quote::quote;
 use syn::{
+    FnArg, Ident, ItemFn, Pat, Token,
     parse::{Parse, ParseStream},
     parse_macro_input,
-    FnArg, Ident, ItemFn, Pat, Token,
 };
 
 fn inline_type_expr(ty: &syn::Type) -> syn::Result<TokenStream2> {
     match ty {
-        syn::Type::Path(path) if path.qself.is_none() && path.path.get_ident().is_some() => {
-            Ok(quote!(#ty.clone()))
-        }
+        syn::Type::Path(path) if path.qself.is_none() && path.path.get_ident().is_some() => Ok(quote!(#ty.clone())),
         _ => Err(syn::Error::new_spanned(ty, "func_op type must be a simple identifier")),
     }
 }
@@ -101,10 +99,7 @@ fn expand_inline(input: FuncInlineInput) -> syn::Result<TokenStream2> {
         }
     }
 
-    let input_types = params
-        .iter()
-        .map(|(_, ty)| inline_type_expr(ty))
-        .collect::<syn::Result<Vec<_>>>()?;
+    let input_types = params.iter().map(|(_, ty)| inline_type_expr(ty)).collect::<syn::Result<Vec<_>>>()?;
     let output_types = inline_output_types(&item.sig.output)?
         .into_iter()
         .map(inline_type_expr)
@@ -145,7 +140,5 @@ fn expand_inline(input: FuncInlineInput) -> syn::Result<TokenStream2> {
 pub fn func_op(input: TokenStream) -> TokenStream {
     let input = parse_macro_input!(input as FuncInlineInput);
 
-    expand_inline(input)
-        .unwrap_or_else(syn::Error::into_compile_error)
-        .into()
+    expand_inline(input).unwrap_or_else(syn::Error::into_compile_error).into()
 }

@@ -1,8 +1,8 @@
 use crate::{
-    MlirError, MlirResult, Ref,
+    IntoRef, MlirError, MlirResult, Ref,
     ir::{
-        Context, Dialect, DialectDefine, Dim, IndexType, MemRefType, Op, Operation, OperationBuilderOptions, Shape, Type,
-        Value,
+        Context, Dialect, DialectDefine, Dim, IndexType, MemRefType, Op, Operation, OperationBuilderOptions, Shape,
+        Type, Value,
     },
 };
 
@@ -113,9 +113,7 @@ fn check_cast(source_ty: &Ref<Type>, result_ty: &Ref<Type>) -> MlirResult<()> {
     }
 
     if source_rank != result_rank {
-        return Err(
-            MemRefDialectError::RankMismatch { expected: source_rank, actual: result_rank }.to_mlir_err()
-        );
+        return Err(MemRefDialectError::RankMismatch { expected: source_rank, actual: result_rank }.to_mlir_err());
     }
 
     Ok(())
@@ -134,9 +132,7 @@ fn check_copy(source_ty: &Ref<Type>, target_ty: &Ref<Type>) -> MlirResult<()> {
     }
 
     if source_rank != target_rank {
-        return Err(
-            MemRefDialectError::RankMismatch { expected: source_rank, actual: target_rank }.to_mlir_err()
-        );
+        return Err(MemRefDialectError::RankMismatch { expected: source_rank, actual: target_rank }.to_mlir_err());
     }
 
     Ok(())
@@ -170,9 +166,7 @@ impl Op for AllocOp {
         let (dynamic_sizes, result) = {
             let operation = operation.read();
             if operation.results.len() != 1 {
-                return Err(
-                    MemRefDialectError::ResultCount(Self::NAME, 1, operation.results.len()).to_mlir_err()
-                );
+                return Err(MemRefDialectError::ResultCount(Self::NAME, 1, operation.results.len()).to_mlir_err());
             }
             (operation.operands.clone(), operation.results[0].clone())
         };
@@ -202,25 +196,26 @@ impl Op for AllocOp {
     }
 }
 
-pub fn alloc(
-    context: &mut Context,
-    shape: impl Into<Shape>,
-    element_ty: Ref<Type>,
-) -> MlirResult<Ref<Value>> {
+pub fn alloc(context: &mut Context, shape: impl Into<Shape>, element_ty: impl IntoRef<Type>) -> MlirResult<Ref<Value>> {
     let memref_ty = context.type_memref(element_ty, shape);
     let (_, dims) = memref_element_and_shape(&memref_ty)?;
     if dims.iter().any(|dim| dim.is_dynamic()) {
         return Err(MemRefDialectError::ExpectedStaticShape(type_name(&memref_ty)).to_mlir_err());
     }
-    alloc_dynamic(context, memref_ty, Vec::new())
+    alloc_dynamic(context, memref_ty, Vec::<Ref<Value>>::new())
 }
 
-pub fn alloc_dynamic(
+pub fn alloc_dynamic<I>(
     context: &mut Context,
-    memref_ty: Ref<Type>,
-    dynamic_sizes: impl IntoIterator<Item = Ref<Value>>,
-) -> MlirResult<Ref<Value>> {
-    Ok(<AllocOp as Op>::create(context, (dynamic_sizes.into_iter().collect(), memref_ty), ())?.result)
+    memref_ty: impl IntoRef<Type>,
+    dynamic_sizes: I,
+) -> MlirResult<Ref<Value>>
+where
+    I: IntoIterator,
+    I::Item: IntoRef<Value>,
+{
+    let dynamic_sizes = dynamic_sizes.into_iter().map(|size| size.into_ref()).collect();
+    Ok(<AllocOp as Op>::create(context, (dynamic_sizes, memref_ty.into_ref()), ())?.result)
 }
 
 // ====================================================================================== //
@@ -251,9 +246,7 @@ impl Op for AllocaOp {
         let (dynamic_sizes, result) = {
             let operation = operation.read();
             if operation.results.len() != 1 {
-                return Err(
-                    MemRefDialectError::ResultCount(Self::NAME, 1, operation.results.len()).to_mlir_err()
-                );
+                return Err(MemRefDialectError::ResultCount(Self::NAME, 1, operation.results.len()).to_mlir_err());
             }
             (operation.operands.clone(), operation.results[0].clone())
         };
@@ -286,22 +279,27 @@ impl Op for AllocaOp {
 pub fn alloca(
     context: &mut Context,
     shape: impl Into<Shape>,
-    element_ty: Ref<Type>,
+    element_ty: impl IntoRef<Type>,
 ) -> MlirResult<Ref<Value>> {
     let memref_ty = context.type_memref(element_ty, shape);
     let (_, dims) = memref_element_and_shape(&memref_ty)?;
     if dims.iter().any(|dim| dim.is_dynamic()) {
         return Err(MemRefDialectError::ExpectedStaticShape(type_name(&memref_ty)).to_mlir_err());
     }
-    alloca_dynamic(context, memref_ty, Vec::new())
+    alloca_dynamic(context, memref_ty, Vec::<Ref<Value>>::new())
 }
 
-pub fn alloca_dynamic(
+pub fn alloca_dynamic<I>(
     context: &mut Context,
-    memref_ty: Ref<Type>,
-    dynamic_sizes: impl IntoIterator<Item = Ref<Value>>,
-) -> MlirResult<Ref<Value>> {
-    Ok(<AllocaOp as Op>::create(context, (dynamic_sizes.into_iter().collect(), memref_ty), ())?.result)
+    memref_ty: impl IntoRef<Type>,
+    dynamic_sizes: I,
+) -> MlirResult<Ref<Value>>
+where
+    I: IntoIterator,
+    I::Item: IntoRef<Value>,
+{
+    let dynamic_sizes = dynamic_sizes.into_iter().map(|size| size.into_ref()).collect();
+    Ok(<AllocaOp as Op>::create(context, (dynamic_sizes, memref_ty.into_ref()), ())?.result)
 }
 
 // ====================================================================================== //
@@ -333,14 +331,10 @@ impl Op for LoadOp {
         let (memref, indices, result) = {
             let operation = operation.read();
             if operation.operands.is_empty() {
-                return Err(
-                    MemRefDialectError::OperandCount(Self::NAME, 1, operation.operands.len()).to_mlir_err()
-                );
+                return Err(MemRefDialectError::OperandCount(Self::NAME, 1, operation.operands.len()).to_mlir_err());
             }
             if operation.results.len() != 1 {
-                return Err(
-                    MemRefDialectError::ResultCount(Self::NAME, 1, operation.results.len()).to_mlir_err()
-                );
+                return Err(MemRefDialectError::ResultCount(Self::NAME, 1, operation.results.len()).to_mlir_err());
             }
             (operation.operands[0].clone(), operation.operands[1..].to_vec(), operation.results[0].clone())
         };
@@ -378,12 +372,13 @@ impl Op for LoadOp {
     }
 }
 
-pub fn load(
-    context: &mut Context,
-    memref: Ref<Value>,
-    indices: impl IntoIterator<Item = Ref<Value>>,
-) -> MlirResult<Ref<Value>> {
-    Ok(<LoadOp as Op>::create(context, (memref, indices.into_iter().collect()), ())?.result)
+pub fn load<I>(context: &mut Context, memref: impl IntoRef<Value>, indices: I) -> MlirResult<Ref<Value>>
+where
+    I: IntoIterator,
+    I::Item: IntoRef<Value>,
+{
+    let indices = indices.into_iter().map(|index| index.into_ref()).collect();
+    Ok(<LoadOp as Op>::create(context, (memref.into_ref(), indices), ())?.result)
 }
 
 // ====================================================================================== //
@@ -415,14 +410,10 @@ impl Op for StoreOp {
         let (value, memref, indices) = {
             let operation = operation.read();
             if operation.operands.len() < 2 {
-                return Err(
-                    MemRefDialectError::OperandCount(Self::NAME, 2, operation.operands.len()).to_mlir_err()
-                );
+                return Err(MemRefDialectError::OperandCount(Self::NAME, 2, operation.operands.len()).to_mlir_err());
             }
             if !operation.results.is_empty() {
-                return Err(
-                    MemRefDialectError::ResultCount(Self::NAME, 0, operation.results.len()).to_mlir_err()
-                );
+                return Err(MemRefDialectError::ResultCount(Self::NAME, 0, operation.results.len()).to_mlir_err());
             }
             (operation.operands[0].clone(), operation.operands[1].clone(), operation.operands[2..].to_vec())
         };
@@ -453,13 +444,18 @@ impl Op for StoreOp {
     }
 }
 
-pub fn store(
+pub fn store<I>(
     context: &mut Context,
-    value: Ref<Value>,
-    memref: Ref<Value>,
-    indices: impl IntoIterator<Item = Ref<Value>>,
-) -> MlirResult<StoreOp> {
-    <StoreOp as Op>::create(context, (value, memref, indices.into_iter().collect()), ())
+    value: impl IntoRef<Value>,
+    memref: impl IntoRef<Value>,
+    indices: I,
+) -> MlirResult<StoreOp>
+where
+    I: IntoIterator,
+    I::Item: IntoRef<Value>,
+{
+    let indices = indices.into_iter().map(|index| index.into_ref()).collect();
+    <StoreOp as Op>::create(context, (value.into_ref(), memref.into_ref(), indices), ())
 }
 
 // ====================================================================================== //
@@ -491,14 +487,10 @@ impl Op for DimOp {
         let (memref, index, result) = {
             let operation = operation.read();
             if operation.operands.len() != 2 {
-                return Err(
-                    MemRefDialectError::OperandCount(Self::NAME, 2, operation.operands.len()).to_mlir_err()
-                );
+                return Err(MemRefDialectError::OperandCount(Self::NAME, 2, operation.operands.len()).to_mlir_err());
             }
             if operation.results.len() != 1 {
-                return Err(
-                    MemRefDialectError::ResultCount(Self::NAME, 1, operation.results.len()).to_mlir_err()
-                );
+                return Err(MemRefDialectError::ResultCount(Self::NAME, 1, operation.results.len()).to_mlir_err());
             }
             (operation.operands[0].clone(), operation.operands[1].clone(), operation.results[0].clone())
         };
@@ -532,8 +524,8 @@ impl Op for DimOp {
     }
 }
 
-pub fn dim(context: &mut Context, memref: Ref<Value>, index: Ref<Value>) -> MlirResult<Ref<Value>> {
-    Ok(<DimOp as Op>::create(context, (memref, index), ())?.result)
+pub fn dim(context: &mut Context, memref: impl IntoRef<Value>, index: impl IntoRef<Value>) -> MlirResult<Ref<Value>> {
+    Ok(<DimOp as Op>::create(context, (memref.into_ref(), index.into_ref()), ())?.result)
 }
 
 // ====================================================================================== //
@@ -564,14 +556,10 @@ impl Op for CastOp {
         let (source, result) = {
             let operation = operation.read();
             if operation.operands.len() != 1 {
-                return Err(
-                    MemRefDialectError::OperandCount(Self::NAME, 1, operation.operands.len()).to_mlir_err()
-                );
+                return Err(MemRefDialectError::OperandCount(Self::NAME, 1, operation.operands.len()).to_mlir_err());
             }
             if operation.results.len() != 1 {
-                return Err(
-                    MemRefDialectError::ResultCount(Self::NAME, 1, operation.results.len()).to_mlir_err()
-                );
+                return Err(MemRefDialectError::ResultCount(Self::NAME, 1, operation.results.len()).to_mlir_err());
             }
             (operation.operands[0].clone(), operation.results[0].clone())
         };
@@ -601,8 +589,12 @@ impl Op for CastOp {
     }
 }
 
-pub fn cast(context: &mut Context, source: Ref<Value>, result_ty: Ref<Type>) -> MlirResult<Ref<Value>> {
-    Ok(<CastOp as Op>::create(context, (source, result_ty), ())?.result)
+pub fn cast(
+    context: &mut Context,
+    source: impl IntoRef<Value>,
+    result_ty: impl IntoRef<Type>,
+) -> MlirResult<Ref<Value>> {
+    Ok(<CastOp as Op>::create(context, (source.into_ref(), result_ty.into_ref()), ())?.result)
 }
 
 // ====================================================================================== //
@@ -633,14 +625,10 @@ impl Op for CopyOp {
         let (source, target) = {
             let operation = operation.read();
             if operation.operands.len() != 2 {
-                return Err(
-                    MemRefDialectError::OperandCount(Self::NAME, 2, operation.operands.len()).to_mlir_err()
-                );
+                return Err(MemRefDialectError::OperandCount(Self::NAME, 2, operation.operands.len()).to_mlir_err());
             }
             if !operation.results.is_empty() {
-                return Err(
-                    MemRefDialectError::ResultCount(Self::NAME, 0, operation.results.len()).to_mlir_err()
-                );
+                return Err(MemRefDialectError::ResultCount(Self::NAME, 0, operation.results.len()).to_mlir_err());
             }
             (operation.operands[0].clone(), operation.operands[1].clone())
         };
@@ -668,8 +656,8 @@ impl Op for CopyOp {
     }
 }
 
-pub fn copy(context: &mut Context, source: Ref<Value>, target: Ref<Value>) -> MlirResult<CopyOp> {
-    <CopyOp as Op>::create(context, (source, target), ())
+pub fn copy(context: &mut Context, source: impl IntoRef<Value>, target: impl IntoRef<Value>) -> MlirResult<CopyOp> {
+    <CopyOp as Op>::create(context, (source.into_ref(), target.into_ref()), ())
 }
 
 // ====================================================================================== //
@@ -699,14 +687,10 @@ impl Op for DeallocOp {
         let memref = {
             let operation = operation.read();
             if operation.operands.len() != 1 {
-                return Err(
-                    MemRefDialectError::OperandCount(Self::NAME, 1, operation.operands.len()).to_mlir_err()
-                );
+                return Err(MemRefDialectError::OperandCount(Self::NAME, 1, operation.operands.len()).to_mlir_err());
             }
             if !operation.results.is_empty() {
-                return Err(
-                    MemRefDialectError::ResultCount(Self::NAME, 0, operation.results.len()).to_mlir_err()
-                );
+                return Err(MemRefDialectError::ResultCount(Self::NAME, 0, operation.results.len()).to_mlir_err());
             }
             operation.operands[0].clone()
         };
@@ -716,11 +700,7 @@ impl Op for DeallocOp {
         Ok(Self { operation, memref })
     }
 
-    fn create_impl(
-        context: &mut Context,
-        memref: Self::Args,
-        options: OperationBuilderOptions,
-    ) -> MlirResult<Self> {
+    fn create_impl(context: &mut Context, memref: Self::Args, options: OperationBuilderOptions) -> MlirResult<Self> {
         memref_element_and_rank(&memref.read().ty.clone())?;
 
         let operation = context
@@ -734,8 +714,8 @@ impl Op for DeallocOp {
     }
 }
 
-pub fn dealloc(context: &mut Context, memref: Ref<Value>) -> MlirResult<DeallocOp> {
-    <DeallocOp as Op>::create(context, memref, ())
+pub fn dealloc(context: &mut Context, memref: impl IntoRef<Value>) -> MlirResult<DeallocOp> {
+    <DeallocOp as Op>::create(context, memref.into_ref(), ())
 }
 
 // ====================================================================================== //
@@ -818,7 +798,7 @@ mod tests {
         let index_ty = context.type_index();
         let dynamic_ty = context.type_memref(i32_ty.clone(), ((), 3));
 
-        let memref = super::alloc(&mut context, [2, 3], i32_ty.clone()).expect("alloc");
+        let memref = super::alloc(&mut context, [2, 3], &i32_ty).expect("alloc");
         assert_eq!(memref.read().ty.read().display(), "memref<2x3xi32>");
 
         let alloc_view = AllocOp::from_operation(operation_of(&memref)).expect("alloc view");
@@ -826,14 +806,13 @@ mod tests {
         assert!(alloc_view.result == memref);
 
         let n = arith::constant(&mut context, index_ty.clone(), 4i64).expect("dynamic size");
-        let dynamic_memref =
-            super::alloc_dynamic(&mut context, dynamic_ty.clone(), [n]).expect("alloc_dynamic");
+        let dynamic_memref = super::alloc_dynamic(&mut context, &dynamic_ty, [&n]).expect("alloc_dynamic");
         assert_eq!(dynamic_memref.read().ty.read().display(), "memref<?x3xi32>");
 
         let dynamic_view = AllocOp::from_operation(operation_of(&dynamic_memref)).expect("dynamic alloc view");
         assert_eq!(dynamic_view.dynamic_sizes.len(), 1);
 
-        let alloca = super::alloca(&mut context, [2, 3], i32_ty.clone()).expect("alloca");
+        let alloca = super::alloca(&mut context, [2, 3], &i32_ty).expect("alloca");
         assert_eq!(alloca.read().ty.read().display(), "memref<2x3xi32>");
 
         let alloca_view = AllocaOp::from_operation(operation_of(&alloca)).expect("alloca view");
@@ -842,37 +821,36 @@ mod tests {
         let i = arith::constant(&mut context, index_ty.clone(), 0i64).expect("i");
         let j = arith::constant(&mut context, index_ty.clone(), 1i64).expect("j");
 
-        let loaded = super::load(&mut context, memref.clone(), [i.clone(), j.clone()]).expect("load");
+        let loaded = super::load(&mut context, &memref, [&i, &j]).expect("load");
         assert_eq!(loaded.read().ty.read().display(), "i32");
 
         let load_view = LoadOp::from_operation(operation_of(&loaded)).expect("load view");
         assert!(load_view.result == loaded);
 
         let value = arith::constant(&mut context, i32_ty.clone(), 7i64).expect("value");
-        let store = super::store(&mut context, value.clone(), memref.clone(), [i.clone(), j.clone()])
-            .expect("store");
+        let store = super::store(&mut context, &value, &memref, [&i, &j]).expect("store");
         assert_eq!(store.operation.read().name, "memref.store");
         assert!(store.operation.read().results.is_empty());
         assert!(store.value == value);
 
         let dim_index = arith::constant(&mut context, index_ty, 0i64).expect("dim index");
-        let dim_value = super::dim(&mut context, memref.clone(), dim_index).expect("dim");
+        let dim_value = super::dim(&mut context, &memref, &dim_index).expect("dim");
         assert_eq!(dim_value.read().ty.read().display(), "index");
 
         let dim_view = DimOp::from_operation(operation_of(&dim_value)).expect("dim view");
         assert!(dim_view.result == dim_value);
 
-        let cast_value = super::cast(&mut context, memref.clone(), dynamic_ty).expect("cast");
+        let cast_value = super::cast(&mut context, &memref, &dynamic_ty).expect("cast");
         assert_eq!(cast_value.read().ty.read().display(), "memref<?x3xi32>");
 
         let cast_view = CastOp::from_operation(operation_of(&cast_value)).expect("cast view");
         assert!(cast_view.result == cast_value);
 
-        let other = super::alloc(&mut context, [2, 3], i32_ty.clone()).expect("other");
-        let copy = super::copy(&mut context, memref.clone(), other).expect("copy");
+        let other = super::alloc(&mut context, [2, 3], &i32_ty).expect("other");
+        let copy = super::copy(&mut context, &memref, &other).expect("copy");
         assert!(copy.operation.read().results.is_empty());
 
-        let dealloc = super::dealloc(&mut context, memref.clone()).expect("dealloc");
+        let dealloc = super::dealloc(&mut context, &memref).expect("dealloc");
         assert_eq!(dealloc.operation.read().name, "memref.dealloc");
 
         let store_view = StoreOp::from_operation(store.operation.clone()).expect("store view");
