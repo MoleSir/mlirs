@@ -5,3 +5,4 @@ mod error;
 mod own;
 pub use error::*;
 pub use own::*;
+pub use mlirs_macro::func_op;

@@ -89,10 +89,20 @@ name = "mlirs"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "mlirs-macro",
  "nom",
  "parking_lot",
  "paste",
  "thiserror",
+]
+
+[[package]]
+name = "mlirs-macro"
+version = "0.1.0"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn",
 ]
 
 [[package]]
