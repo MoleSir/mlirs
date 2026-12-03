@@ -1,6 +1,9 @@
 use crate::{
     MlirError, MlirResult, Ref,
-    ir::{Context, Dialect, DialectDefine, IndexType, Op, Operation, OperationBuilderOptions, TensorType, Type, Value},
+    ir::{
+        Context, Dialect, DialectDefine, Dim, IndexType, Op, Operation, OperationBuilderOptions, Shape, TensorType, Type,
+        Value,
+    },
 };
 
 // ====================================================================================== //
@@ -51,6 +54,74 @@ fn check_tensor_and_indices(tensor: &Ref<Value>, indices: &[Ref<Value>]) -> Mlir
 
 fn type_name(ty: &Ref<Type>) -> String {
     ty.read().display()
+}
+
+fn tensor_element_and_shape(ty: &Ref<Type>) -> MlirResult<(Ref<Type>, Vec<Dim>)> {
+    let ty = ty.read();
+    let tensor = ty
+        .data_ref::<TensorType>()
+        .ok_or_else(|| TensorDialectError::ExpectedTensorType(ty.display()).to_mlir_err())?;
+    Ok((tensor.element.clone(), tensor.shape.0.clone()))
+}
+
+fn check_empty_sizes(dynamic_sizes: &[Ref<Value>], tensor_ty: &Ref<Type>) -> MlirResult<()> {
+    let (_, shape) = tensor_element_and_shape(tensor_ty)?;
+    let dynamic_count = shape.iter().filter(|dim| dim.is_dynamic()).count();
+
+    if dynamic_sizes.len() != dynamic_count {
+        return Err(TensorDialectError::DynamicSizeCountMismatch {
+            expected: dynamic_count,
+            actual: dynamic_sizes.len(),
+        }
+        .to_mlir_err());
+    }
+
+    for size in dynamic_sizes {
+        check_index(size)?;
+    }
+
+    Ok(())
+}
+
+fn check_elements(elements: &[Ref<Value>], tensor_ty: &Ref<Type>) -> MlirResult<()> {
+    let (element_ty, shape) = tensor_element_and_shape(tensor_ty)?;
+
+    if shape.iter().any(|dim| dim.is_dynamic()) {
+        return Err(TensorDialectError::ExpectedStaticShape(type_name(tensor_ty)).to_mlir_err());
+    }
+
+    let expected: usize = shape.iter().filter_map(|dim| dim.value()).product();
+    if elements.len() != expected {
+        return Err(
+            TensorDialectError::ElementCountMismatch { expected, actual: elements.len() }.to_mlir_err()
+        );
+    }
+
+    for element in elements {
+        let ty = element.read().ty.clone();
+        if ty != element_ty {
+            return Err(TensorDialectError::ElementTypeMismatch {
+                expected: type_name(&element_ty),
+                actual: type_name(&ty),
+            }
+            .to_mlir_err());
+        }
+    }
+
+    Ok(())
+}
+
+fn check_splat(scalar: &Ref<Value>, tensor_ty: &Ref<Type>) -> MlirResult<()> {
+    let (element_ty, _) = tensor_element_and_shape(tensor_ty)?;
+    let scalar_ty = scalar.read().ty.clone();
+    if scalar_ty != element_ty {
+        return Err(TensorDialectError::ElementTypeMismatch {
+            expected: type_name(&element_ty),
+            actual: type_name(&scalar_ty),
+        }
+        .to_mlir_err());
+    }
+    Ok(())
 }
 
 // ====================================================================================== //
@@ -133,8 +204,8 @@ pub fn extract(
     context: &mut Context,
     tensor: Ref<Value>,
     indices: impl IntoIterator<Item = Ref<Value>>,
-) -> MlirResult<ExtractOp> {
-    <ExtractOp as Op>::create(context, (tensor, indices.into_iter().collect()), ())
+) -> MlirResult<Ref<Value>> {
+    Ok(<ExtractOp as Op>::create(context, (tensor, indices.into_iter().collect()), ())?.result)
 }
 
 // ====================================================================================== //
@@ -244,6 +315,227 @@ pub fn insert(
 }
 
 // ====================================================================================== //
+//               EmptyOp
+// ====================================================================================== //
+
+pub struct EmptyOp {
+    pub operation: Ref<Operation>,
+    pub dynamic_sizes: Vec<Ref<Value>>,
+    pub result: Ref<Value>,
+}
+
+impl EmptyOp {
+    pub const NAME: &'static str = "tensor.empty";
+
+    pub fn result(&self) -> Ref<Value> {
+        self.result.clone()
+    }
+}
+
+impl Op for EmptyOp {
+    type Args = (Vec<Ref<Value>>, Ref<Type>);
+
+    fn from_operation(operation: Ref<Operation>) -> MlirResult<Self> {
+        let actual = operation.read().name.clone();
+        if actual != Self::NAME {
+            return Err(
+                TensorDialectError::UnexpectedOperation { expected: Self::NAME.to_string(), actual }.to_mlir_err()
+            );
+        }
+
+        let (dynamic_sizes, result) = {
+            let operation = operation.read();
+            if operation.results.len() != 1 {
+                return Err(TensorDialectError::ResultCount(Self::NAME, operation.results.len()).to_mlir_err());
+            }
+            (operation.operands.clone(), operation.results[0].clone())
+        };
+
+        check_empty_sizes(&dynamic_sizes, &result.read().ty.clone())?;
+
+        Ok(Self { operation, dynamic_sizes, result })
+    }
+
+    fn create_impl(
+        context: &mut Context,
+        (dynamic_sizes, tensor_ty): Self::Args,
+        options: OperationBuilderOptions,
+    ) -> MlirResult<Self> {
+        check_empty_sizes(&dynamic_sizes, &tensor_ty)?;
+
+        let operation = context
+            .operation_builder(Self::NAME)
+            .insert_into(options.block)
+            .location(options.location)
+            .operands(dynamic_sizes.clone())
+            .result_type(tensor_ty)
+            .build();
+        let result = operation.read().results[0].clone();
+
+        Ok(Self { operation, dynamic_sizes, result })
+    }
+}
+
+pub fn empty(context: &mut Context, shape: impl Into<Shape>, element_ty: Ref<Type>) -> MlirResult<EmptyOp> {
+    let tensor_ty = context.type_tensor(element_ty, shape);
+    let (_, dims) = tensor_element_and_shape(&tensor_ty)?;
+    if dims.iter().any(|dim| dim.is_dynamic()) {
+        return Err(TensorDialectError::ExpectedStaticShape(type_name(&tensor_ty)).to_mlir_err());
+    }
+
+    <EmptyOp as Op>::create(context, (Vec::new(), tensor_ty), ())
+}
+
+pub fn empty_dynamic(
+    context: &mut Context,
+    tensor_ty: Ref<Type>,
+    dynamic_sizes: impl IntoIterator<Item = Ref<Value>>,
+) -> MlirResult<EmptyOp> {
+    <EmptyOp as Op>::create(context, (dynamic_sizes.into_iter().collect(), tensor_ty), ())
+}
+
+// ====================================================================================== //
+//               FromElementsOp
+// ====================================================================================== //
+
+pub struct FromElementsOp {
+    pub operation: Ref<Operation>,
+    pub elements: Vec<Ref<Value>>,
+    pub result: Ref<Value>,
+}
+
+impl FromElementsOp {
+    pub const NAME: &'static str = "tensor.from_elements";
+}
+
+impl Op for FromElementsOp {
+    type Args = (Vec<Ref<Value>>, Ref<Type>);
+
+    fn from_operation(operation: Ref<Operation>) -> MlirResult<Self> {
+        let actual = operation.read().name.clone();
+        if actual != Self::NAME {
+            return Err(
+                TensorDialectError::UnexpectedOperation { expected: Self::NAME.to_string(), actual }.to_mlir_err()
+            );
+        }
+
+        let (elements, result) = {
+            let operation = operation.read();
+            if operation.results.len() != 1 {
+                return Err(TensorDialectError::ResultCount(Self::NAME, operation.results.len()).to_mlir_err());
+            }
+            (operation.operands.clone(), operation.results[0].clone())
+        };
+
+        check_elements(&elements, &result.read().ty.clone())?;
+
+        Ok(Self { operation, elements, result })
+    }
+
+    fn create_impl(
+        context: &mut Context,
+        (elements, tensor_ty): Self::Args,
+        options: OperationBuilderOptions,
+    ) -> MlirResult<Self> {
+        check_elements(&elements, &tensor_ty)?;
+
+        let operation = context
+            .operation_builder(Self::NAME)
+            .insert_into(options.block)
+            .location(options.location)
+            .operands(elements.clone())
+            .result_type(tensor_ty)
+            .build();
+        let result = operation.read().results[0].clone();
+
+        Ok(Self { operation, elements, result })
+    }
+}
+
+pub fn from_elements(
+    context: &mut Context,
+    elements: impl IntoIterator<Item = Ref<Value>>,
+    shape: impl Into<Shape>,
+    element_ty: Ref<Type>,
+) -> MlirResult<FromElementsOp> {
+    let tensor_ty = context.type_tensor(element_ty, shape);
+    from_elements_typed(context, elements, tensor_ty)
+}
+
+pub fn from_elements_typed(
+    context: &mut Context,
+    elements: impl IntoIterator<Item = Ref<Value>>,
+    tensor_ty: Ref<Type>,
+) -> MlirResult<FromElementsOp> {
+    <FromElementsOp as Op>::create(context, (elements.into_iter().collect(), tensor_ty), ())
+}
+
+// ====================================================================================== //
+//               SplatOp
+// ====================================================================================== //
+
+pub struct SplatOp {
+    pub operation: Ref<Operation>,
+    pub scalar: Ref<Value>,
+    pub result: Ref<Value>,
+}
+
+impl SplatOp {
+    pub const NAME: &'static str = "tensor.splat";
+}
+
+impl Op for SplatOp {
+    type Args = (Ref<Value>, Ref<Type>);
+
+    fn from_operation(operation: Ref<Operation>) -> MlirResult<Self> {
+        let actual = operation.read().name.clone();
+        if actual != Self::NAME {
+            return Err(
+                TensorDialectError::UnexpectedOperation { expected: Self::NAME.to_string(), actual }.to_mlir_err()
+            );
+        }
+
+        let (scalar, result) = {
+            let operation = operation.read();
+            if operation.operands.len() != 1 {
+                return Err(TensorDialectError::OperandCount(Self::NAME, 1, operation.operands.len()).to_mlir_err());
+            }
+            if operation.results.len() != 1 {
+                return Err(TensorDialectError::ResultCount(Self::NAME, operation.results.len()).to_mlir_err());
+            }
+            (operation.operands[0].clone(), operation.results[0].clone())
+        };
+
+        check_splat(&scalar, &result.read().ty.clone())?;
+
+        Ok(Self { operation, scalar, result })
+    }
+
+    fn create_impl(
+        context: &mut Context,
+        (scalar, tensor_ty): Self::Args,
+        options: OperationBuilderOptions,
+    ) -> MlirResult<Self> {
+        check_splat(&scalar, &tensor_ty)?;
+
+        let operation = context
+            .operation_builder(Self::NAME)
+            .insert_into(options.block)
+            .location(options.location)
+            .operand(scalar.clone())
+            .result_type(tensor_ty)
+            .build();
+        let result = operation.read().results[0].clone();
+
+        Ok(Self { operation, scalar, result })
+    }
+}
+
+pub fn splat(context: &mut Context, scalar: Ref<Value>, tensor_ty: Ref<Type>) -> MlirResult<SplatOp> {
+    <SplatOp as Op>::create(context, (scalar, tensor_ty), ())
+}
+
+// ====================================================================================== //
 //               Error
 // ====================================================================================== //
 
@@ -275,6 +567,18 @@ pub enum TensorDialectError {
 
     #[error("{0} must have exactly one result, got {1}")]
     ResultCount(&'static str, usize),
+
+    #[error("{0} expects {1} operand(s), got {2}")]
+    OperandCount(&'static str, usize, usize),
+
+    #[error("expected {expected} dynamic dimensions, got {actual} dynamic sizes")]
+    DynamicSizeCountMismatch { expected: usize, actual: usize },
+
+    #[error("expected {expected} elements, got {actual}")]
+    ElementCountMismatch { expected: usize, actual: usize },
+
+    #[error("expected a static tensor shape, got {0}")]
+    ExpectedStaticShape(String),
 }
 
 impl TensorDialectError {
@@ -298,7 +602,7 @@ mod tests {
     use crate::ir::Module;
 
     fn make_tensor(context: &mut Context, tensor_ty: Ref<Type>) -> Ref<Value> {
-        context.operation_builder("test.tensor").result_type(tensor_ty).build().read().results[0].clone()
+        super::empty_dynamic(context, tensor_ty, Vec::<Ref<Value>>::new()).expect("tensor.empty").result
     }
 
     #[test]
@@ -318,11 +622,17 @@ mod tests {
         let i = arith::constant(&mut context, index_ty.clone(), 0i64).expect("index i");
         let j = arith::constant(&mut context, index_ty, 1i64).expect("index j");
 
-        let extract_op = super::extract(&mut context, tensor.clone(), [i.clone(), j.clone()]).expect("extract");
-        assert_eq!(extract_op.operation.read().name, "tensor.extract");
-        assert!(extract_op.tensor == tensor);
-        assert_eq!(extract_op.indices.len(), 2);
-        assert_eq!(extract_op.result.read().ty.read().display(), "i32");
+        let extracted = super::extract(&mut context, tensor.clone(), [i.clone(), j.clone()]).expect("extract");
+        assert_eq!(extracted.read().ty.read().display(), "i32");
+
+        let extract_operation = match &extracted.read().owner {
+            crate::ir::ValueOwner::OperationResult(operation) => operation.clone(),
+            crate::ir::ValueOwner::BlockArgument(_) => panic!("expected operation result"),
+        };
+        let extract_view = ExtractOp::from_operation(extract_operation).expect("extract view");
+        assert!(extract_view.tensor == tensor);
+        assert_eq!(extract_view.indices.len(), 2);
+        assert!(extract_view.result == extracted);
 
         let scalar = arith::constant(&mut context, i32_ty, 42i64).expect("scalar");
         let insert_op = super::insert(&mut context, scalar.clone(), tensor.clone(), [i, j]).expect("insert");
@@ -332,10 +642,6 @@ mod tests {
         assert!(insert_op.tensor == tensor);
         assert_eq!(insert_op.result.read().ty.read().display(), "tensor<2x3xi32>");
         assert!(insert_op.result != tensor);
-
-        let extract_view = ExtractOp::from_operation(extract_op.operation.clone()).expect("extract view");
-        assert!(extract_view.tensor == tensor);
-        assert!(extract_view.result == extract_op.result);
 
         let insert_view = InsertOp::from_operation(insert_op.operation.clone()).expect("insert view");
         assert!(insert_view.scalar == scalar);
@@ -376,4 +682,111 @@ mod tests {
         };
         assert!(matches!(err, MlirError::Dialect("tensor", _)));
     }
+
+#[test]
+fn builds_tensor_producers() {
+    let mut context = Context::new();
+    context.register_dialect(ArithDialect);
+    context.register_dialect(TensorDialect);
+
+    let module = Module::create(&mut context);
+    insertion_point!(context, module.body.clone());
+
+    let i32_ty = context.type_i32();
+    let index_ty = context.type_index();
+    let tensor_ty = context.type_tensor(i32_ty.clone(), (2, 2));
+
+    let empty_op = super::empty(&mut context, [2, 2], i32_ty.clone()).expect("empty");
+    assert_eq!(empty_op.operation.read().name, "tensor.empty");
+    assert!(empty_op.dynamic_sizes.is_empty());
+    assert_eq!(empty_op.result.read().ty.read().display(), "tensor<2x2xi32>");
+
+    let dynamic_ty = context.type_tensor(i32_ty.clone(), ((), 4));
+    let n = arith::constant(&mut context, index_ty, 2i64).expect("dynamic size");
+    let dynamic_empty = super::empty_dynamic(&mut context, dynamic_ty, [n]).expect("dynamic empty");
+    assert_eq!(dynamic_empty.dynamic_sizes.len(), 1);
+    assert_eq!(dynamic_empty.result.read().ty.read().display(), "tensor<?x4xi32>");
+
+    let elements: Vec<Ref<Value>> =
+        (0..4).map(|i| arith::constant(&mut context, i32_ty.clone(), i as i64).expect("element")).collect();
+    let from_elements =
+        super::from_elements(&mut context, elements.clone(), [2, 2], i32_ty.clone()).expect("from_elements");
+    assert_eq!(from_elements.operation.read().name, "tensor.from_elements");
+    assert_eq!(from_elements.elements.len(), 4);
+    assert_eq!(from_elements.result.read().ty.read().display(), "tensor<2x2xi32>");
+
+    let typed = super::from_elements_typed(&mut context, elements, tensor_ty.clone()).expect("typed from_elements");
+    assert_eq!(typed.result.read().ty.read().display(), "tensor<2x2xi32>");
+
+    let scalar = arith::constant(&mut context, i32_ty, 7i64).expect("scalar");
+    let splat = super::splat(&mut context, scalar.clone(), tensor_ty.clone()).expect("splat");
+    assert_eq!(splat.operation.read().name, "tensor.splat");
+    assert!(splat.scalar == scalar);
+    assert_eq!(splat.result.read().ty.read().display(), "tensor<2x2xi32>");
+
+    let empty_view = EmptyOp::from_operation(empty_op.operation.clone()).expect("empty view");
+    assert!(empty_view.result == empty_op.result);
+
+    let from_view = FromElementsOp::from_operation(from_elements.operation.clone()).expect("from_elements view");
+    assert!(from_view.result == from_elements.result);
+
+    let splat_view = SplatOp::from_operation(splat.operation.clone()).expect("splat view");
+    assert!(splat_view.scalar == scalar);
+}
+
+#[test]
+fn rejects_invalid_tensor_producers() {
+    let mut context = Context::new();
+    context.register_dialect(ArithDialect);
+
+    let module = Module::create(&mut context);
+    insertion_point!(context, module.body.clone());
+
+    let i32_ty = context.type_i32();
+    let index_ty = context.type_index();
+    let tensor_ty = context.type_tensor(i32_ty.clone(), (2, 2));
+    let dynamic_ty = context.type_tensor(i32_ty.clone(), ((), 2));
+
+    let err = match super::empty_dynamic(&mut context, dynamic_ty.clone(), Vec::<Ref<Value>>::new()) {
+        Ok(_) => panic!("expected dynamic size mismatch"),
+        Err(err) => err,
+    };
+    assert!(matches!(err, MlirError::Dialect("tensor", _)));
+
+    let size = arith::constant(&mut context, index_ty, 1i64).expect("size");
+    let err = match super::empty_dynamic(&mut context, tensor_ty.clone(), [size]) {
+        Ok(_) => panic!("expected too many dynamic sizes"),
+        Err(err) => err,
+    };
+    assert!(matches!(err, MlirError::Dialect("tensor", _)));
+
+    let err = match super::empty(&mut context, ((), 2), i32_ty.clone()) {
+        Ok(_) => panic!("expected static shape error"),
+        Err(err) => err,
+    };
+    assert!(matches!(err, MlirError::Dialect("tensor", _)));
+
+    let elements: Vec<Ref<Value>> =
+        (0..3).map(|i| arith::constant(&mut context, i32_ty.clone(), i as i64).expect("element")).collect();
+    let err = match super::from_elements(&mut context, elements, [2, 2], i32_ty.clone()) {
+        Ok(_) => panic!("expected element count mismatch"),
+        Err(err) => err,
+    };
+    assert!(matches!(err, MlirError::Dialect("tensor", _)));
+
+    let err = match super::from_elements(&mut context, Vec::<Ref<Value>>::new(), ((), 2), i32_ty.clone()) {
+        Ok(_) => panic!("expected static shape error"),
+        Err(err) => err,
+    };
+    assert!(matches!(err, MlirError::Dialect("tensor", _)));
+
+    let scalar = arith::constant(&mut context, i32_ty, 1i64).expect("scalar");
+    let non_tensor_ty = context.type_i32();
+    let err = match super::splat(&mut context, scalar, non_tensor_ty) {
+        Ok(_) => panic!("expected non-tensor result"),
+        Err(err) => err,
+    };
+    assert!(matches!(err, MlirError::Dialect("tensor", _)));
+}
+
 }

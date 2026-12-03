@@ -15,3 +15,5 @@ tensor.ExtractOp
 tensor.InsertOp
 
 tensor.extract()
+tensor.empty
+tensor.from_elements()
