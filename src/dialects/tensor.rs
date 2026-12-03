@@ -380,23 +380,31 @@ impl Op for EmptyOp {
     }
 }
 
-pub fn empty(context: &mut Context, shape: impl Into<Shape>, element_ty: impl IntoRef<Type>) -> MlirResult<EmptyOp> {
+pub fn empty(
+    context: &mut Context,
+    shape: impl Into<Shape>,
+    element_ty: impl IntoRef<Type>,
+) -> MlirResult<Ref<Value>> {
     let tensor_ty = context.type_tensor(element_ty, shape);
     let (_, dims) = tensor_element_and_shape(&tensor_ty)?;
     if dims.iter().any(|dim| dim.is_dynamic()) {
         return Err(TensorDialectError::ExpectedStaticShape(type_name(&tensor_ty)).to_mlir_err());
     }
 
-    <EmptyOp as Op>::create(context, (Vec::new(), tensor_ty), ())
+    Ok(<EmptyOp as Op>::create(context, (Vec::new(), tensor_ty), ())?.result)
 }
 
-pub fn empty_dynamic<I>(context: &mut Context, tensor_ty: impl IntoRef<Type>, dynamic_sizes: I) -> MlirResult<EmptyOp>
+pub fn empty_dynamic<I>(
+    context: &mut Context,
+    tensor_ty: impl IntoRef<Type>,
+    dynamic_sizes: I,
+) -> MlirResult<Ref<Value>>
 where
     I: IntoIterator,
     I::Item: IntoRef<Value>,
 {
     let dynamic_sizes = dynamic_sizes.into_iter().map(|size| size.into_ref()).collect();
-    <EmptyOp as Op>::create(context, (dynamic_sizes, tensor_ty.into_ref()), ())
+    Ok(<EmptyOp as Op>::create(context, (dynamic_sizes, tensor_ty.into_ref()), ())?.result)
 }
 
 // ====================================================================================== //
@@ -616,7 +624,7 @@ mod tests {
     use crate::ir::Module;
 
     fn make_tensor(context: &mut Context, tensor_ty: Ref<Type>) -> Ref<Value> {
-        super::empty_dynamic(context, tensor_ty, Vec::<Ref<Value>>::new()).expect("tensor.empty").result
+        super::empty_dynamic(context, tensor_ty, Vec::<Ref<Value>>::new()).expect("tensor.empty")
     }
 
     #[test]
@@ -710,16 +718,22 @@ mod tests {
         let index_ty = context.type_index();
         let tensor_ty = context.type_tensor(i32_ty.clone(), (2, 2));
 
-        let empty_op = super::empty(&mut context, [2, 2], i32_ty.clone()).expect("empty");
-        assert_eq!(empty_op.operation.read().name, "tensor.empty");
-        assert!(empty_op.dynamic_sizes.is_empty());
-        assert_eq!(empty_op.result.read().ty.read().display(), "tensor<2x2xi32>");
+        let empty_value = super::empty(&mut context, [2, 2], i32_ty.clone()).expect("empty");
+        assert_eq!(empty_value.read().ty.read().display(), "tensor<2x2xi32>");
+
+        let empty_operation = match &empty_value.read().owner {
+            crate::ir::ValueOwner::OperationResult(operation) => operation.clone(),
+            crate::ir::ValueOwner::BlockArgument(_) => panic!("expected operation result"),
+        };
+        let empty_view = EmptyOp::from_operation(empty_operation).expect("empty view");
+        assert_eq!(empty_view.operation.read().name, "tensor.empty");
+        assert!(empty_view.dynamic_sizes.is_empty());
+        assert!(empty_view.result == empty_value);
 
         let dynamic_ty = context.type_tensor(i32_ty.clone(), ((), 4));
         let n = arith::constant(&mut context, index_ty, 2i64).expect("dynamic size");
         let dynamic_empty = super::empty_dynamic(&mut context, dynamic_ty, [n]).expect("dynamic empty");
-        assert_eq!(dynamic_empty.dynamic_sizes.len(), 1);
-        assert_eq!(dynamic_empty.result.read().ty.read().display(), "tensor<?x4xi32>");
+        assert_eq!(dynamic_empty.read().ty.read().display(), "tensor<?x4xi32>");
 
         let elements: Vec<Ref<Value>> =
             (0..4).map(|i| arith::constant(&mut context, i32_ty.clone(), i as i64).expect("element")).collect();
@@ -737,9 +751,6 @@ mod tests {
         assert_eq!(splat.operation.read().name, "tensor.splat");
         assert!(splat.scalar == scalar);
         assert_eq!(splat.result.read().ty.read().display(), "tensor<2x2xi32>");
-
-        let empty_view = EmptyOp::from_operation(empty_op.operation.clone()).expect("empty view");
-        assert!(empty_view.result == empty_op.result);
 
         let from_view = FromElementsOp::from_operation(from_elements.operation.clone()).expect("from_elements view");
         assert!(from_view.result == from_elements.result);

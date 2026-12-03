@@ -149,3 +149,42 @@ fn lowers_shaped_and_index_types() {
     assert_eq!(more.results[0].read().ty.read().display(), "index");
     assert_eq!(more.results[1].read().ty.read().display(), "tensor<index>");
 }
+
+#[test]
+fn lowers_affine_map_attributes() {
+    let src = r#""builtin.module"() ({
+      ^bb0:
+        "test.op"() {indexing_maps = [affine_map<(d0, d1) -> (d0, d1)>, affine_map<(d0, d1) -> (d1, d0)>]} : () -> ()
+    }) : () -> ()"#;
+
+    let (_context, top) = lower(src);
+    let block = first_block(&top[0]);
+    let op = block.read().operations[0].clone();
+    let attrs = op.read().attributes.clone();
+    let maps = attrs.get("indexing_maps").expect("indexing_maps").read();
+    let array = maps.data_ref::<crate::ir::ArrayAttr>().expect("array attr");
+
+    assert_eq!(array.values.len(), 2);
+    assert_eq!(array.values[0].read().display(), "affine_map<(d0, d1) -> (d0, d1)>");
+    assert_eq!(array.values[1].read().display(), "affine_map<(d0, d1) -> (d1, d0)>");
+}
+
+#[test]
+fn lowers_linalg_iterator_type_attributes() {
+    let src = r#""builtin.module"() ({
+      ^bb0:
+        "test.op"() {iterator_types = [#linalg.iterator_type<parallel>, #linalg.iterator_type<reduction>]} : () -> ()
+    }) : () -> ()"#;
+
+    let (context, top) = lower(src);
+    let block = first_block(&top[0]);
+    let op = block.read().operations[0].clone();
+    let attrs = op.read().attributes.clone();
+    let iterator_types = attrs.get("iterator_types").expect("iterator_types").read();
+    let array = iterator_types.data_ref::<crate::ir::ArrayAttr>().expect("array attr");
+
+    assert_eq!(array.values.len(), 2);
+    assert_eq!(array.values[0].read().display(), "#linalg.iterator_type<parallel>");
+    assert_eq!(array.values[1].read().display(), "#linalg.iterator_type<reduction>");
+    assert!(context.dialect("linalg").is_some());
+}

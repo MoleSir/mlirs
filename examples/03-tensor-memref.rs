@@ -19,20 +19,20 @@ fn module1() -> anyhow::Result<()> {
         insertion_point!(ctx, module.body.clone());
         mlirs::func_op!(
             ctx,
-            fn tensor_demo(t: tt) -> MlirResult<f32> {
+            fn tensor_demo(t: tt) -> MlirResult<()> {
                 let i0 = arith::constant(&mut ctx, idx.clone(), 0)?;
                 let i1 = arith::constant(&mut ctx, idx.clone(), 1)?;
                 let a = tensor::extract(&mut ctx, t.clone(), [i0])?;
                 let b = tensor::extract(&mut ctx, t.clone(), [i1])?;
                 let y = arith::addf(&mut ctx, a, b)?;
                 func::return_(&mut ctx, [y.clone()])?;
-                Ok(y)
+                Ok(())
             }
         )?;
 
         mlirs::func_op!(
             ctx,
-            fn alloc_demo() -> MlirResult<f32> {
+            fn alloc_demo() -> MlirResult<()> {
                 let buf = memref::alloc(&mut ctx, [4], &f32)?;
                 let i = arith::constant(&mut ctx, idx.clone(), 0)?;
                 let v = arith::constant(&mut ctx, &f32, 1.5)?;
@@ -40,7 +40,7 @@ fn module1() -> anyhow::Result<()> {
                 let v = memref::load(&mut ctx, &buf, [&i])?;
                 memref::dealloc(&mut ctx, &buf)?;
                 func::return_(&mut ctx, [&v])?;
-                Ok(v)
+                Ok(())
             }
         )?;
     }
@@ -62,7 +62,7 @@ fn module2() -> anyhow::Result<()> {
 
         mlirs::func_op!(
             ctx,
-            fn sum4(t: t4) -> MlirResult<f32> {
+            fn sum4(t: t4) -> MlirResult<()> {
                 let mut acc = arith::constant(&mut ctx, &f32, 0.0)?;
                 for k in 0..4 {
                     let i = arith::constant(&mut ctx, idx.clone(), k)?;
@@ -70,7 +70,7 @@ fn module2() -> anyhow::Result<()> {
                     acc = arith::addf(&mut ctx, acc.clone(), v)?;
                 }
                 func::return_(&mut ctx, [acc.clone()])?;
-                Ok(acc)
+                Ok(())
             }
         )?;
     }

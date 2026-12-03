@@ -1,3 +1,4 @@
+mod affine;
 mod attribute;
 mod build;
 mod dialect;
@@ -13,6 +14,7 @@ use std::any::Any;
 use std::collections::HashMap;
 use std::sync::Arc;
 
+pub use affine::*;
 pub use attribute::*;
 pub use build::*;
 pub use dialect::*;

@@ -8,9 +8,10 @@ use std::collections::{BTreeMap, HashMap};
 
 use crate::{
     MlirResult, Own, Ref,
+    dialects::linalg::IteratorType,
     ir::{
-        Attribute, Block, Context, Dim, F32Type, IndexType, IntegerType, Location, MemRefType, Operation, Region,
-        RegionKind, TensorType, Type, Value,
+        AffineMap, Attribute, Block, Context, Dim, F32Type, IndexType, IntegerType, Location, MemRefType, Operation,
+        Region, RegionKind, TensorType, Type, Value,
         io::{self, NamedAttribute},
     },
 };
@@ -246,6 +247,11 @@ impl<'a> Lowerer<'a> {
             return Ok(self.context.attr_flat_symbol_ref(name));
         }
 
+        if raw.starts_with("affine_map<") {
+            let map = AffineMap::parse(raw).ok_or_else(|| LowerError::InvalidAttribute(raw.to_string()))?;
+            return Ok(self.context.attr_affine_map(map));
+        }
+
         // 字符串属性，如 "hello"
         if raw.starts_with('"') {
             let value = parse_string_literal(raw).ok_or_else(|| LowerError::InvalidAttribute(raw.to_string()))?;
@@ -301,6 +307,12 @@ impl<'a> Lowerer<'a> {
         // 裸类型是 TypeAttr，例如 i32
         if let Ok(ty) = self.lower_type(raw) {
             return Ok(self.context.attr_type(ty));
+        }
+
+        if let Some(value) = raw.strip_prefix("#linalg.iterator_type<").and_then(|value| value.strip_suffix('>')) {
+            let iterator_type =
+                IteratorType::from_str(value.trim()).ok_or_else(|| LowerError::InvalidAttribute(raw.to_string()))?;
+            return Ok(IteratorType::get(self.context, iterator_type));
         }
 
         // 其它属性（#alias、#dialect...）暂不支持
