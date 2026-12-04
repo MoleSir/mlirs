@@ -380,11 +380,7 @@ impl Op for EmptyOp {
     }
 }
 
-pub fn empty(
-    context: &mut Context,
-    shape: impl Into<Shape>,
-    element_ty: impl IntoRef<Type>,
-) -> MlirResult<Ref<Value>> {
+pub fn empty(context: &mut Context, shape: impl Into<Shape>, element_ty: impl IntoRef<Type>) -> MlirResult<Ref<Value>> {
     let tensor_ty = context.type_tensor(element_ty, shape);
     let (_, dims) = tensor_element_and_shape(&tensor_ty)?;
     if dims.iter().any(|dim| dim.is_dynamic()) {

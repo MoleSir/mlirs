@@ -1,8 +1,9 @@
 use std::any::Any;
 
 use crate::{
-    IntoRef, MlirError, MlirResult, Ref, insertion_point,
+    IntoRef, MlirError, MlirResult, Ref,
     dialects::arith,
+    insertion_point,
     ir::{
         AffineExpr, AffineMap, AttrData, Attribute, Block, Context, Dialect, DialectDefine, Dim, F32Type, IntegerType,
         MemRefType, Op, Operation, OperationBuilderOptions, RegionKind, Shape, TensorType, Type, Value,
@@ -80,28 +81,19 @@ impl Op for MatmulOp {
 
         if !dim_compatible(&a_shape.0[1], &b_shape.0[0]) {
             return Err(LinalgDialectError::MatmulShapeMismatch {
-                message: format!(
-                    "A K dimension {} does not match B K dimension {}",
-                    a_shape.0[1], b_shape.0[0]
-                ),
+                message: format!("A K dimension {} does not match B K dimension {}", a_shape.0[1], b_shape.0[0]),
             }
             .to_mlir_err());
         }
         if !dim_compatible(&a_shape.0[0], &c_shape.0[0]) {
             return Err(LinalgDialectError::MatmulShapeMismatch {
-                message: format!(
-                    "A M dimension {} does not match C M dimension {}",
-                    a_shape.0[0], c_shape.0[0]
-                ),
+                message: format!("A M dimension {} does not match C M dimension {}", a_shape.0[0], c_shape.0[0]),
             }
             .to_mlir_err());
         }
         if !dim_compatible(&b_shape.0[1], &c_shape.0[1]) {
             return Err(LinalgDialectError::MatmulShapeMismatch {
-                message: format!(
-                    "B N dimension {} does not match C N dimension {}",
-                    b_shape.0[1], c_shape.0[1]
-                ),
+                message: format!("B N dimension {} does not match C N dimension {}", b_shape.0[1], c_shape.0[1]),
             }
             .to_mlir_err());
         }
@@ -109,9 +101,7 @@ impl Op for MatmulOp {
         let is_float = a_element.read().data_ref::<F32Type>().is_some();
         let is_integer = a_element.read().data_ref::<IntegerType>().is_some();
         if !is_float && !is_integer {
-            return Err(
-                LinalgDialectError::UnsupportedMatmulElementType(type_name(&a_element)).to_mlir_err()
-            );
+            return Err(LinalgDialectError::UnsupportedMatmulElementType(type_name(&a_element)).to_mlir_err());
         }
 
         let indexing_maps = vec![
@@ -119,18 +109,11 @@ impl Op for MatmulOp {
             AffineMap::new(3, 0, vec![AffineExpr::Dim(2), AffineExpr::Dim(1)]),
             AffineMap::new(3, 0, vec![AffineExpr::Dim(0), AffineExpr::Dim(1)]),
         ];
-        let iterator_types =
-            vec![IteratorType::Parallel, IteratorType::Parallel, IteratorType::Reduction];
+        let iterator_types = vec![IteratorType::Parallel, IteratorType::Parallel, IteratorType::Reduction];
 
         let generic = <GenericOp as Op>::create_impl(
             context,
-            (
-                vec![c_ty.clone()],
-                vec![a.clone(), b.clone()],
-                vec![c.clone()],
-                indexing_maps,
-                iterator_types,
-            ),
+            (vec![c_ty.clone()], vec![a.clone(), b.clone()], vec![c.clone()], indexing_maps, iterator_types),
             options,
         )?;
 
@@ -167,9 +150,9 @@ pub fn matmul(
     c: impl IntoRef<Value>,
 ) -> MlirResult<Ref<Value>> {
     let operation = <MatmulOp as Op>::create(context, (a.into_ref(), b.into_ref(), c.into_ref()), ())?;
-    operation.result(0).ok_or_else(|| {
-        LinalgDialectError::ResultCountMismatch { expected: 1, actual: 0 }.to_mlir_err()
-    })
+    operation
+        .result(0)
+        .ok_or_else(|| LinalgDialectError::ResultCountMismatch { expected: 1, actual: 0 }.to_mlir_err())
 }
 
 // ====================================================================================== //
@@ -271,11 +254,7 @@ where
     let indexing_maps = indexing_maps.into_iter().collect();
     let iterator_types = iterator_types.into_iter().collect();
 
-    <GenericOp as Op>::create(
-        context,
-        (result_tensors, inputs, outputs, indexing_maps, iterator_types),
-        (),
-    )
+    <GenericOp as Op>::create(context, (result_tensors, inputs, outputs, indexing_maps, iterator_types), ())
 }
 
 fn type_name(ty: &Ref<Type>) -> String {
@@ -693,110 +672,107 @@ mod tests {
         assert!(matches!(err, MlirError::Dialect("linalg", _)));
     }
 
-#[test]
-fn builds_matmul_generic() {
-    let mut context = Context::new();
-    context.register_dialect(TensorDialect);
-    context.register_dialect(ArithDialect);
+    #[test]
+    fn builds_matmul_generic() {
+        let mut context = Context::new();
+        context.register_dialect(TensorDialect);
+        context.register_dialect(ArithDialect);
 
-    let module = Module::create(&mut context);
-    insertion_point!(context, module.body.clone());
+        let module = Module::create(&mut context);
+        insertion_point!(context, module.body.clone());
 
-    let f32_ty = context.type_f32();
-    let a = tensor::empty(&mut context, [2, 3], &f32_ty).expect("a");
-    let b = tensor::empty(&mut context, [3, 4], &f32_ty).expect("b");
-    let c = tensor::empty(&mut context, [2, 4], &f32_ty).expect("c");
+        let f32_ty = context.type_f32();
+        let a = tensor::empty(&mut context, [2, 3], &f32_ty).expect("a");
+        let b = tensor::empty(&mut context, [3, 4], &f32_ty).expect("b");
+        let c = tensor::empty(&mut context, [2, 4], &f32_ty).expect("c");
 
-    let op = <MatmulOp as Op>::create(&mut context, (a.clone(), b.clone(), c.clone()), ())
-        .expect("matmul");
-    assert_eq!(op.inner.indexing_maps.len(), 3);
-    assert_eq!(
-        op.inner.iterator_types,
-        vec![IteratorType::Parallel, IteratorType::Parallel, IteratorType::Reduction]
-    );
-    assert_eq!(op.inner.indexing_maps[0].to_string(), "affine_map<(d0, d1, d2) -> (d0, d2)>");
-    assert_eq!(op.inner.indexing_maps[1].to_string(), "affine_map<(d0, d1, d2) -> (d2, d1)>");
-    assert_eq!(op.inner.indexing_maps[2].to_string(), "affine_map<(d0, d1, d2) -> (d0, d1)>");
+        let op = <MatmulOp as Op>::create(&mut context, (a.clone(), b.clone(), c.clone()), ()).expect("matmul");
+        assert_eq!(op.inner.indexing_maps.len(), 3);
+        assert_eq!(
+            op.inner.iterator_types,
+            vec![IteratorType::Parallel, IteratorType::Parallel, IteratorType::Reduction]
+        );
+        assert_eq!(op.inner.indexing_maps[0].to_string(), "affine_map<(d0, d1, d2) -> (d0, d2)>");
+        assert_eq!(op.inner.indexing_maps[1].to_string(), "affine_map<(d0, d1, d2) -> (d2, d1)>");
+        assert_eq!(op.inner.indexing_maps[2].to_string(), "affine_map<(d0, d1, d2) -> (d0, d1)>");
 
-    let results = op.results();
-    assert_eq!(results.len(), 1);
-    assert_eq!(results[0].read().ty.read().display(), "tensor<2x4xf32>");
+        let results = op.results();
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].read().ty.read().display(), "tensor<2x4xf32>");
 
-    let arguments = op.inner.body.read().arguments.clone();
-    assert_eq!(arguments.len(), 3);
-    for argument in &arguments {
-        assert_eq!(argument.read().ty.read().display(), "f32");
+        let arguments = op.inner.body.read().arguments.clone();
+        assert_eq!(arguments.len(), 3);
+        for argument in &arguments {
+            assert_eq!(argument.read().ty.read().display(), "f32");
+        }
+
+        let operations = op.inner.body.read().operations.clone();
+        assert_eq!(operations.len(), 3);
+        assert_eq!(operations[0].read().name, "arith.mulf");
+        assert_eq!(operations[1].read().name, "arith.addf");
+        assert_eq!(operations[2].read().name, "linalg.yield");
+
+        let value = matmul(&mut context, &a, &b, &c).expect("matmul value");
+        assert_eq!(value.read().ty.read().display(), "tensor<2x4xf32>");
     }
 
-    let operations = op.inner.body.read().operations.clone();
-    assert_eq!(operations.len(), 3);
-    assert_eq!(operations[0].read().name, "arith.mulf");
-    assert_eq!(operations[1].read().name, "arith.addf");
-    assert_eq!(operations[2].read().name, "linalg.yield");
+    #[test]
+    fn builds_integer_matmul_generic() {
+        let mut context = Context::new();
+        context.register_dialect(TensorDialect);
+        context.register_dialect(ArithDialect);
 
-    let value = matmul(&mut context, &a, &b, &c).expect("matmul value");
-    assert_eq!(value.read().ty.read().display(), "tensor<2x4xf32>");
-}
+        let module = Module::create(&mut context);
+        insertion_point!(context, module.body.clone());
 
-#[test]
-fn builds_integer_matmul_generic() {
-    let mut context = Context::new();
-    context.register_dialect(TensorDialect);
-    context.register_dialect(ArithDialect);
+        let i32_ty = context.type_i32();
+        let a = tensor::empty(&mut context, [2, 3], &i32_ty).expect("a");
+        let b = tensor::empty(&mut context, [3, 4], &i32_ty).expect("b");
+        let c = tensor::empty(&mut context, [2, 4], &i32_ty).expect("c");
 
-    let module = Module::create(&mut context);
-    insertion_point!(context, module.body.clone());
+        let op = <MatmulOp as Op>::create(&mut context, (a.clone(), b.clone(), c.clone()), ()).expect("matmul");
+        let operations = op.inner.body.read().operations.clone();
+        assert_eq!(operations.len(), 3);
+        assert_eq!(operations[0].read().name, "arith.muli");
+        assert_eq!(operations[1].read().name, "arith.addi");
+        assert_eq!(operations[2].read().name, "linalg.yield");
+    }
 
-    let i32_ty = context.type_i32();
-    let a = tensor::empty(&mut context, [2, 3], &i32_ty).expect("a");
-    let b = tensor::empty(&mut context, [3, 4], &i32_ty).expect("b");
-    let c = tensor::empty(&mut context, [2, 4], &i32_ty).expect("c");
+    #[test]
+    fn rejects_invalid_matmul_ops() {
+        let mut context = Context::new();
+        context.register_dialect(TensorDialect);
+        context.register_dialect(ArithDialect);
 
-    let op = <MatmulOp as Op>::create(&mut context, (a.clone(), b.clone(), c.clone()), ())
-        .expect("matmul");
-    let operations = op.inner.body.read().operations.clone();
-    assert_eq!(operations.len(), 3);
-    assert_eq!(operations[0].read().name, "arith.muli");
-    assert_eq!(operations[1].read().name, "arith.addi");
-    assert_eq!(operations[2].read().name, "linalg.yield");
-}
+        let module = Module::create(&mut context);
+        insertion_point!(context, module.body.clone());
 
-#[test]
-fn rejects_invalid_matmul_ops() {
-    let mut context = Context::new();
-    context.register_dialect(TensorDialect);
-    context.register_dialect(ArithDialect);
+        let f32_ty = context.type_f32();
+        let i32_ty = context.type_i32();
 
-    let module = Module::create(&mut context);
-    insertion_point!(context, module.body.clone());
+        let a = tensor::empty(&mut context, [2, 3], &f32_ty).expect("a");
+        let b = tensor::empty(&mut context, [3, 4], &f32_ty).expect("b");
+        let c = tensor::empty(&mut context, [2, 4], &f32_ty).expect("c");
 
-    let f32_ty = context.type_f32();
-    let i32_ty = context.type_i32();
+        let a_rank1 = tensor::empty(&mut context, [3], &f32_ty).expect("a rank1");
+        let err = match matmul(&mut context, &a_rank1, &b, &c) {
+            Ok(_) => panic!("expected rank error"),
+            Err(err) => err,
+        };
+        assert!(matches!(err, MlirError::Dialect("linalg", _)));
 
-    let a = tensor::empty(&mut context, [2, 3], &f32_ty).expect("a");
-    let b = tensor::empty(&mut context, [3, 4], &f32_ty).expect("b");
-    let c = tensor::empty(&mut context, [2, 4], &f32_ty).expect("c");
+        let b_bad = tensor::empty(&mut context, [5, 4], &f32_ty).expect("b bad");
+        let err = match matmul(&mut context, &a, &b_bad, &c) {
+            Ok(_) => panic!("expected K shape error"),
+            Err(err) => err,
+        };
+        assert!(matches!(err, MlirError::Dialect("linalg", _)));
 
-    let a_rank1 = tensor::empty(&mut context, [3], &f32_ty).expect("a rank1");
-    let err = match matmul(&mut context, &a_rank1, &b, &c) {
-        Ok(_) => panic!("expected rank error"),
-        Err(err) => err,
-    };
-    assert!(matches!(err, MlirError::Dialect("linalg", _)));
-
-    let b_bad = tensor::empty(&mut context, [5, 4], &f32_ty).expect("b bad");
-    let err = match matmul(&mut context, &a, &b_bad, &c) {
-        Ok(_) => panic!("expected K shape error"),
-        Err(err) => err,
-    };
-    assert!(matches!(err, MlirError::Dialect("linalg", _)));
-
-    let c_int = tensor::empty(&mut context, [2, 4], &i32_ty).expect("c int");
-    let err = match matmul(&mut context, &a, &b, &c_int) {
-        Ok(_) => panic!("expected element type error"),
-        Err(err) => err,
-    };
-    assert!(matches!(err, MlirError::Dialect("linalg", _)));
-}
-
+        let c_int = tensor::empty(&mut context, [2, 4], &i32_ty).expect("c int");
+        let err = match matmul(&mut context, &a, &b, &c_int) {
+            Ok(_) => panic!("expected element type error"),
+            Err(err) => err,
+        };
+        assert!(matches!(err, MlirError::Dialect("linalg", _)));
+    }
 }

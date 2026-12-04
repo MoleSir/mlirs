@@ -1,5 +1,5 @@
 use mlirs::dialects::linalg::IteratorType;
-use mlirs::dialects::{arith, func, tensor, linalg};
+use mlirs::dialects::{arith, func, linalg, tensor};
 use mlirs::insertion_point;
 use mlirs::ir::{AffineMap, Context, F32Type, Module, TensorType};
 
@@ -36,12 +36,12 @@ fn module1() -> anyhow::Result<()> {
                 let ident = AffineMap::identity(2);
                 let c = tensor::empty(&mut ctx, [4, 3], f32.clone())?;
                 let gop = linalg::generic(
-                    &mut ctx, 
-                    [t4x3.clone()], 
-                    [a, b], 
-                    [c], 
-                    [ident.clone(), ident.clone(), ident.clone()], 
-                    [IteratorType::Parallel, IteratorType::Parallel,]
+                    &mut ctx,
+                    [t4x3.clone()],
+                    [a, b],
+                    [c],
+                    [ident.clone(), ident.clone(), ident.clone()],
+                    [IteratorType::Parallel, IteratorType::Parallel],
                 )?;
                 {
                     insertion_point!(ctx, gop.body.clone());
@@ -61,4 +61,3 @@ fn module1() -> anyhow::Result<()> {
 
     Ok(())
 }
-

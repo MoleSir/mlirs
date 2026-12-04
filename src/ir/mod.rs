@@ -263,8 +263,10 @@ pub struct Value {
     pub owner: ValueOwner,
     pub result_number: u32,
     pub ty: Ref<Type>,
+    pub used_operations: Vec<Ref<Operation>>,
 }
 
+#[derive(Clone)]
 pub enum ValueOwner {
     OperationResult(Ref<Operation>),
     BlockArgument(Ref<Block>),
@@ -272,11 +274,21 @@ pub enum ValueOwner {
 
 impl Value {
     pub fn result(op: Ref<Operation>, ty: Ref<Type>, result_number: u32) -> Self {
-        Self { owner: ValueOwner::OperationResult(op), result_number, ty }
+        Self { owner: ValueOwner::OperationResult(op), result_number, ty, used_operations: vec![] }
     }
 
     pub fn argument(block: Ref<Block>, ty: Ref<Type>, result_number: u32) -> Self {
-        Self { owner: ValueOwner::BlockArgument(block), result_number, ty }
+        Self { owner: ValueOwner::BlockArgument(block), result_number, ty, used_operations: vec![] }
+    }
+
+    pub fn used_operations_mut(&mut self) -> &mut [Ref<Operation>] {
+        &mut self.used_operations
+    }
+
+    pub fn add_used_operation(&mut self, operation: Ref<Operation>) {
+        if !self.used_operations.contains(&operation) {
+            self.used_operations.push(operation);
+        }
     }
 }
 

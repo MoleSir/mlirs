@@ -142,6 +142,10 @@ impl<'a> OperationBuilder<'a> {
     pub fn build(self) -> Ref<Operation> {
         let Self { context, operation, parent, location, operands, result_types, attributes } = self;
 
+        for operand in operands.iter() {
+            operand.write().add_used_operation(operation.clone())
+        }
+
         let location = match location {
             Some(location) => location,
             None => context.unknown_loc(),

@@ -29,6 +29,9 @@ pub enum MlirError {
 
     #[error("block {0} not found in region")]
     BlockNotFound(usize),
+
+    #[error("pass error: {0}")]
+    Pass(String),
 }
 
 pub type MlirResult<T> = std::result::Result<T, MlirError>;
