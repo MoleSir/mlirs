@@ -2,6 +2,9 @@
 name = "mlirs-macro"
 version = "0.1.0"
 edition = "2024"
+description = "Procedural macros for mlirs"
+repository = "https://github.com/MoleSir/mlirs"
+license = "MIT"
 
 [lib]
 proc-macro = true
