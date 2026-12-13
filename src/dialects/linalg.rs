@@ -187,6 +187,9 @@ impl Op for GenericOp {
             iterator_types.iter().map(|iterator_type| IteratorType::get(context, *iterator_type)).collect();
         let indexing_map_attr = context.attr_array(indexing_map_attrs);
         let iterator_type_attr = context.attr_array(iterator_type_attrs);
+        // linalg.generic uses AttrSizedOperandSegments; the generic MLIR form
+        // requires the derived dense i32 array to be present explicitly.
+        let operand_segment_sizes = context.attr_dense_i32_array(vec![inputs.len() as i32, outputs.len() as i32]);
 
         // 根据输入推导 body 的 argument type
         let body_arg_types: Vec<Ref<Type>> = inputs
@@ -201,6 +204,7 @@ impl Op for GenericOp {
             .location(options.location)
             .attribute("indexing_maps", indexing_map_attr)
             .attribute("iterator_types", iterator_type_attr)
+            .attribute("operandSegmentSizes", operand_segment_sizes)
             .operands(inputs.clone())
             .operands(outputs.clone())
             .result_types(result_tensors);
@@ -257,6 +261,33 @@ where
     <GenericOp as Op>::create(context, (result_tensors, inputs, outputs, indexing_maps, iterator_types), ())
 }
 
+/// Build a buffer-semantics `linalg.generic` whose outputs are memrefs.
+///
+/// Tensor-output generics return a tensor and take `result_tensors`; memref
+/// outputs are written in place and therefore have no SSA results.
+pub fn generic_buffer<I, O, M, T>(
+    context: &mut Context,
+    inputs: I,
+    outputs: O,
+    indexing_maps: M,
+    iterator_types: T,
+) -> MlirResult<GenericOp>
+where
+    I: IntoIterator,
+    I::Item: IntoRef<Value>,
+    O: IntoIterator,
+    O::Item: IntoRef<Value>,
+    M: IntoIterator<Item = AffineMap>,
+    T: IntoIterator<Item = IteratorType>,
+{
+    let inputs = inputs.into_iter().map(|value| value.into_ref()).collect();
+    let outputs = outputs.into_iter().map(|value| value.into_ref()).collect();
+    let indexing_maps = indexing_maps.into_iter().collect();
+    let iterator_types = iterator_types.into_iter().collect();
+
+    <GenericOp as Op>::create(context, (Vec::<Ref<Type>>::new(), inputs, outputs, indexing_maps, iterator_types), ())
+}
+
 fn type_name(ty: &Ref<Type>) -> String {
     ty.read().display()
 }
@@ -295,6 +326,12 @@ fn dim_compatible(left: &Dim, right: &Dim) -> bool {
     left == right || left.is_dynamic() || right.is_dynamic()
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum GenericOutputKind {
+    Tensor,
+    MemRef,
+}
+
 fn validate_generic(
     result_tensors: &[Ref<Type>],
     inputs: &[Ref<Value>],
@@ -302,37 +339,77 @@ fn validate_generic(
     indexing_maps: &[AffineMap],
     iterator_types: &[IteratorType],
 ) -> MlirResult<()> {
-    if result_tensors.len() != outputs.len() {
-        return Err(LinalgDialectError::ResultCountMismatch { expected: outputs.len(), actual: result_tensors.len() }
-            .to_mlir_err());
+    if outputs.is_empty() {
+        return Err(LinalgDialectError::NoOutputs.to_mlir_err());
     }
 
+    let mut kind: Option<GenericOutputKind> = None;
     let mut first_shape: Option<Shape> = None;
-    for (index, (result_ty, output)) in result_tensors.iter().zip(outputs.iter()).enumerate() {
+    for (index, output) in outputs.iter().enumerate() {
         let output_ty = output.read().ty.clone();
-        {
-            let output_guard = output_ty.read();
-            let tensor = output_guard
-                .data_ref::<TensorType>()
-                .ok_or_else(|| LinalgDialectError::ExpectedTensorType(output_guard.display()).to_mlir_err())?;
+        let output_guard = output_ty.read();
+        let (this_kind, shape) = if let Some(tensor) = output_guard.data_ref::<TensorType>() {
+            (GenericOutputKind::Tensor, tensor.shape.clone())
+        } else if let Some(memref) = output_guard.data_ref::<MemRefType>() {
+            (GenericOutputKind::MemRef, memref.shape.clone())
+        } else {
+            return Err(LinalgDialectError::ExpectedTensorOrMemRefType(output_guard.display()).to_mlir_err());
+        };
+        drop(output_guard);
 
-            if let Some(shape) = &first_shape {
-                if tensor.shape != *shape {
-                    return Err(LinalgDialectError::OutputShapeMismatch { index }.to_mlir_err());
+        if let Some(existing) = kind {
+            if existing != this_kind {
+                return Err(LinalgDialectError::MixedOutputKinds.to_mlir_err());
+            }
+        } else {
+            kind = Some(this_kind);
+        }
+
+        if let Some(expected) = &first_shape {
+            if shape != *expected {
+                return Err(LinalgDialectError::OutputShapeMismatch { index }.to_mlir_err());
+            }
+        } else {
+            first_shape = Some(shape);
+        }
+
+        if this_kind == GenericOutputKind::Tensor {
+            let Some(result_ty) = result_tensors.get(index) else {
+                return Err(LinalgDialectError::ResultCountMismatch {
+                    expected: outputs.len(),
+                    actual: result_tensors.len(),
                 }
-            } else {
-                first_shape = Some(tensor.shape.clone());
+                .to_mlir_err());
+            };
+            if result_ty != &output_ty {
+                return Err(LinalgDialectError::ResultTypeMismatch {
+                    index,
+                    expected: type_name(&output_ty),
+                    actual: type_name(result_ty),
+                }
+                .to_mlir_err());
             }
         }
+    }
 
-        if result_ty != &output_ty {
-            return Err(LinalgDialectError::ResultTypeMismatch {
-                index,
-                expected: type_name(&output_ty),
-                actual: type_name(result_ty),
+    match kind {
+        Some(GenericOutputKind::Tensor) => {
+            if result_tensors.len() != outputs.len() {
+                return Err(LinalgDialectError::ResultCountMismatch {
+                    expected: outputs.len(),
+                    actual: result_tensors.len(),
+                }
+                .to_mlir_err());
             }
-            .to_mlir_err());
         }
+        Some(GenericOutputKind::MemRef) => {
+            if !result_tensors.is_empty() {
+                return Err(
+                    LinalgDialectError::MemRefOutputRequiresNoResults { actual: result_tensors.len() }.to_mlir_err()
+                );
+            }
+        }
+        None => unreachable!("outputs is non-empty"),
     }
 
     let operand_count = inputs.len() + outputs.len();
@@ -499,6 +576,18 @@ pub enum LinalgDialectError {
 
     #[error("expected tensor type, but got {0}")]
     ExpectedTensorType(String),
+
+    #[error("expected tensor or memref type, but got {0}")]
+    ExpectedTensorOrMemRefType(String),
+
+    #[error("linalg.generic outputs must be all tensors or all memrefs")]
+    MixedOutputKinds,
+
+    #[error("linalg.generic needs at least one output")]
+    NoOutputs,
+
+    #[error("memref-output linalg.generic must not have result tensors, got {actual}")]
+    MemRefOutputRequiresNoResults { actual: usize },
 
     #[error("expected {expected} results, got {actual}")]
     ResultCountMismatch { expected: usize, actual: usize },
@@ -774,5 +863,46 @@ mod tests {
             Err(err) => err,
         };
         assert!(matches!(err, MlirError::Dialect("linalg", _)));
+    }
+
+    #[test]
+    fn builds_memref_output_generic_op() {
+        use crate::dialects::memref::{self, MemRefDialect};
+
+        let mut context = Context::new();
+        context.register_dialect(ArithDialect);
+        context.register_dialect(MemRefDialect);
+
+        let module = Module::create(&mut context);
+        insertion_point!(context, module.body.clone());
+
+        let f32_ty = context.type_f32();
+        let a = memref::alloc(&mut context, [2, 3], f32_ty.clone()).expect("a");
+        let b = memref::alloc(&mut context, [2, 3], f32_ty.clone()).expect("b");
+        let out = memref::alloc(&mut context, [2, 3], f32_ty).expect("out");
+        let identity = AffineMap::identity(2);
+
+        let generic = generic_buffer(
+            &mut context,
+            [a, b],
+            [out],
+            [identity.clone(), identity.clone(), identity],
+            [IteratorType::Parallel, IteratorType::Parallel],
+        )
+        .expect("generic_buffer");
+
+        {
+            insertion_point!(context, generic.body.clone());
+            let arguments = generic.body.read().arguments.clone();
+            let sum = arith::addf(&mut context, arguments[0].clone(), arguments[1].clone()).expect("addf");
+            yield_(&mut context, [sum]).expect("yield");
+        }
+
+        assert!(generic.results().is_empty());
+        let op = generic.operation.read();
+        let segments = op.get_attr("operandSegmentSizes").expect("operandSegmentSizes");
+        assert_eq!(segments.read().display(), "array<i32: 2, 1>");
+        drop(op);
+        assert_eq!(generic.body.read().operations.len(), 2);
     }
 }

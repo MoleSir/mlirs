@@ -26,6 +26,26 @@ impl AffineExpr {
     pub fn dim(d: u32) -> Self {
         Self::Dim(d)
     }
+
+    pub fn symbol(s: u32) -> Self {
+        Self::Symbol(s)
+    }
+
+    pub fn constant(value: i64) -> Self {
+        Self::Constant(value)
+    }
+
+    pub fn floordiv(self, rhs: Self) -> Self {
+        Self::FloorDiv(Box::new(self), Box::new(rhs))
+    }
+
+    pub fn ceildiv(self, rhs: Self) -> Self {
+        Self::CeilDiv(Box::new(self), Box::new(rhs))
+    }
+
+    pub fn modulo(self, rhs: Self) -> Self {
+        Self::Mod(Box::new(self), Box::new(rhs))
+    }
 }
 
 impl AffineExpr {
@@ -89,6 +109,30 @@ impl AffineExpr {
     }
 }
 
+impl std::ops::Add for AffineExpr {
+    type Output = Self;
+
+    fn add(self, rhs: Self) -> Self {
+        Self::Add(Box::new(self), Box::new(rhs))
+    }
+}
+
+impl std::ops::Sub for AffineExpr {
+    type Output = Self;
+
+    fn sub(self, rhs: Self) -> Self {
+        Self::Sub(Box::new(self), Box::new(rhs))
+    }
+}
+
+impl std::ops::Mul for AffineExpr {
+    type Output = Self;
+
+    fn mul(self, rhs: Self) -> Self {
+        Self::Mul(Box::new(self), Box::new(rhs))
+    }
+}
+
 impl fmt::Display for AffineExpr {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.fmt_with_precedence(formatter, 0)
@@ -113,6 +157,17 @@ impl AffineMap {
 
     pub fn identity(dims: u32) -> Self {
         Self { dims, symbols: 0, results: (0..dims).map(AffineExpr::Dim).collect() }
+    }
+
+    /// Build an affine map from its loop dimension count and result expressions.
+    pub fn from_results(dims: u32, results: Vec<AffineExpr>) -> Self {
+        Self { dims, symbols: 0, results }
+    }
+
+    /// Map loop dimensions `i` to `perm[i]`, e.g. `[1, 0]` for a transpose.
+    pub fn permutation(perm: &[usize]) -> Self {
+        let dims = perm.len() as u32;
+        Self { dims, symbols: 0, results: perm.iter().map(|&d| AffineExpr::Dim(d as u32)).collect() }
     }
 
     pub fn parse(raw: &str) -> Option<Self> {

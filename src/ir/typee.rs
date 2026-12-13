@@ -79,6 +79,30 @@ impl TypeData for F32Type {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct F64Type;
+
+impl F64Type {
+    pub fn new() -> Self {
+        Self
+    }
+
+    pub fn get(context: &mut Context) -> Ref<Type> {
+        let builtin = context.builtin();
+        context.intern_type(builtin, F64Type)
+    }
+}
+
+impl TypeData for F64Type {
+    fn display(&self) -> String {
+        "f64".to_string()
+    }
+
+    fn eq(&self, other: &dyn TypeData) -> bool {
+        (other as &dyn Any).downcast_ref::<Self>().is_some()
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Signedness {
     Signless,
@@ -495,6 +519,10 @@ impl Context {
         F32Type::get(self)
     }
 
+    pub fn type_f64(&mut self) -> Ref<Type> {
+        F64Type::get(self)
+    }
+
     pub fn type_index(&mut self) -> Ref<Type> {
         IndexType::get(self)
     }
@@ -563,6 +591,7 @@ mod tests {
         let mut context = Context::new();
 
         assert_eq!(context.type_f32().read().display(), "f32");
+        assert_eq!(context.type_f64().read().display(), "f64");
         assert_eq!(context.type_index().read().display(), "index");
         assert_eq!(context.type_i32().read().display(), "i32");
         assert_eq!(context.type_integer(Signedness::Signed, 8).read().display(), "si8");

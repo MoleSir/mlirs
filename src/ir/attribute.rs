@@ -164,9 +164,24 @@ impl FloatAttr {
     }
 }
 
+fn format_float_literal(value: f64) -> String {
+    let mut text = format!("{value:?}");
+    if !value.is_finite() {
+        return text;
+    }
+    if let Some(index) = text.find(['e', 'E']) {
+        if !text[..index].contains('.') {
+            text.insert_str(index, ".0");
+        }
+    } else if !text.contains('.') {
+        text.push_str(".0");
+    }
+    text
+}
+
 impl AttrData for FloatAttr {
     fn display(&self) -> String {
-        format!("{} : {}", self.value, self.ty.read().display())
+        format!("{} : {}", format_float_literal(self.value), self.ty.read().display())
     }
 
     fn eq(&self, other: &dyn AttrData) -> bool {
@@ -302,6 +317,41 @@ impl AttrData for ArrayAttr {
 }
 
 // ====================================================================================== //
+//               DenseI32ArrayAttr
+// ====================================================================================== //
+
+/// Dense i32 array attribute, printed in MLIR's `array<i32: ...>` syntax.
+///
+/// `linalg.generic` uses this for its mandatory `operandSegmentSizes`
+/// attribute; a plain `ArrayAttr` is not accepted by the MLIR parser there.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DenseI32ArrayAttr {
+    pub values: Vec<i32>,
+}
+
+impl DenseI32ArrayAttr {
+    pub fn new(values: Vec<i32>) -> Self {
+        Self { values }
+    }
+
+    pub fn get(context: &mut Context, values: Vec<i32>) -> Ref<Attribute> {
+        let builtin = context.builtin();
+        context.intern_attr(builtin, Self::new(values))
+    }
+}
+
+impl AttrData for DenseI32ArrayAttr {
+    fn display(&self) -> String {
+        let values: Vec<String> = self.values.iter().map(i32::to_string).collect();
+        format!("array<i32: {}>", values.join(", "))
+    }
+
+    fn eq(&self, other: &dyn AttrData) -> bool {
+        (other as &dyn Any).downcast_ref::<Self>().is_some_and(|o| self.values == o.values)
+    }
+}
+
+// ====================================================================================== //
 //               DictionaryAttr
 // ====================================================================================== //
 
@@ -368,6 +418,10 @@ impl Context {
 
     pub fn attr_array(&mut self, values: Vec<Ref<Attribute>>) -> Ref<Attribute> {
         ArrayAttr::get(self, values)
+    }
+
+    pub fn attr_dense_i32_array(&mut self, values: Vec<i32>) -> Ref<Attribute> {
+        DenseI32ArrayAttr::get(self, values)
     }
 
     pub fn attr_dictionary(&mut self, values: BTreeMap<String, Ref<Attribute>>) -> Ref<Attribute> {
@@ -497,5 +551,29 @@ mod tests {
         map.insert("unit".to_string(), unit);
         let dict = ctx.attr_dictionary(map);
         assert_eq!(dict.read().display(), "{flag = true, unit = unit}");
+    }
+
+    #[test]
+    fn float_attrs_print_valid_mlir_literals() {
+        let mut ctx = Context::new();
+        let builtin = ctx.builtin();
+        let f32_ty = ctx.intern_type(builtin, F32Type::new());
+
+        assert_eq!(ctx.attr_float(1.0, f32_ty.clone()).read().display(), "1.0 : f32");
+        assert_eq!(ctx.attr_float(1.5, f32_ty.clone()).read().display(), "1.5 : f32");
+        assert_eq!(ctx.attr_float(1e-5, f32_ty.clone()).read().display(), "1.0e-5 : f32");
+        assert_eq!(ctx.attr_float(-2.0, f32_ty).read().display(), "-2.0 : f32");
+    }
+
+    #[test]
+    fn dense_i32_array_uses_array_syntax() {
+        let mut ctx = Context::new();
+        let a = ctx.attr_dense_i32_array(vec![2, 1]);
+        let b = ctx.attr_dense_i32_array(vec![2, 1]);
+        let c = ctx.attr_dense_i32_array(vec![1, 2]);
+
+        assert!(a == b);
+        assert!(a != c);
+        assert_eq!(a.read().display(), "array<i32: 2, 1>");
     }
 }

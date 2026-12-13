@@ -3,7 +3,7 @@ members = ["src/codegen"]
 
 [package]
 name = "mlirs"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 description = "A small, educational MLIR-like IR framework in Rust"
 repository = "https://github.com/MoleSir/mlirs"

@@ -11,8 +11,9 @@ This crate is intended for learning and experimentation. It is not production-re
 - `Own<T>` / `Ref<T>` shared ownership based on `Arc<RwLock<T>>`, with no lifetimes in IR APIs.
 - Context-owned and uniqued types, attributes, and locations.
 - `Operation`, `Region`, `Block`, and `Value` with use-list maintenance.
-- Built-in dialects: `arith`, `func`, `scf`, `tensor`, `memref`, and `linalg`.
-- Ranked tensor and memref types, function types, integer/index/float types, and affine maps.
+- Built-in dialects: `arith`, `func`, `scf`, `tensor`, `memref`, `linalg`, and `math`.
+- Ranked tensor and memref types, function types, integer/index/f32/f64 types, and affine maps.
+- `linalg.generic` with tensor results or memref destinations (including `operandSegmentSizes`).
 - Generic textual parser and printer for the supported subset.
 - Pass framework with `Pass`, `PassManager`, `RewritePattern`, `PatternRewriter`, and a `Canonicalizer`.
 - `func_op!` procedural macro for building functions with a Rust-like body.
@@ -64,6 +65,7 @@ cargo run --example 02-func
 cargo run --example 03-tensor-memref
 cargo run --example 04-linalg
 cargo run --example 05-pass
+cargo run --example 06-memref-linalg
 ```
 
 - `01-control-flow` — `scf.if`, `scf.for`, and function construction.
@@ -71,12 +73,13 @@ cargo run --example 05-pass
 - `03-tensor-memref` — tensor and memref operations.
 - `04-linalg` — `linalg.matmul` and `linalg.generic`.
 - `05-pass` — custom rewrite patterns and the pass manager.
+- `06-memref-linalg` — buffer-semantics `linalg.generic` with a memref destination.
 
 ## Project layout
 
 ```text
 src/ir/         core IR: context, types, attributes, operations, blocks, values
-src/dialects/   arith, func, scf, tensor, memref, linalg
+src/dialects/   arith, func, scf, tensor, memref, linalg, math
 src/pass/       pass manager, rewrite patterns, canonicalizer
 src/codegen/    func_op! procedural macro
 examples/       runnable examples
