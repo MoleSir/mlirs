@@ -1,0 +1,677 @@
+use crate::{
+    IntoRef, MlirResult, Ref,
+    dialects::llvm::{LlvmDialectError, PointerType},
+    ir::{Attribute, Context, IntegerAttr, Op, Operation, OperationBuilderOptions, Type, UnitAttr, Value},
+};
+
+/// 检查 operand 的类型是否是 LLVM pointer
+fn check_pointer_operand(op_name: &'static str, pointer: &Ref<Value>) -> MlirResult<()> {
+    let ty = pointer.read().ty.clone();
+    let guard = ty.read();
+    if guard.data_ref::<PointerType>().is_none() {
+        return Err(LlvmDialectError::ExpectedPointerType { op: op_name, actual: guard.display() }.into());
+    }
+    Ok(())
+}
+
+/// 检查 result 的类型是否是 LLVM pointer
+fn check_pointer_result(op_name: &'static str, ty: &Ref<Type>) -> MlirResult<()> {
+    let guard = ty.read();
+    if guard.data_ref::<PointerType>().is_none() {
+        return Err(LlvmDialectError::ExpectedPointerResult { op: op_name, actual: guard.display() }.into());
+    }
+    Ok(())
+}
+
+// ====================================================================================== //
+//              Load Op
+// ====================================================================================== //
+
+pub struct LoadOp {
+    pub operation: Ref<Operation>,
+}
+
+impl LoadOp {
+    pub const NAME: &'static str = "llvm.load";
+
+    pub fn pointer(&self) -> Ref<Value> {
+        self.operation.read().operands[0].clone()
+    }
+
+    pub fn result(&self) -> Ref<Value> {
+        self.operation.read().results[0].clone()
+    }
+}
+
+impl Op for LoadOp {
+    type Args = (Ref<Value>, Ref<Type>);
+
+    fn create_impl(
+        context: &mut Context,
+        (pointer, result_ty): Self::Args,
+        options: OperationBuilderOptions,
+    ) -> MlirResult<Self> {
+        check_pointer_operand(Self::NAME, &pointer)?;
+
+        let operation = context
+            .operation_builder(Self::NAME)
+            .insert_into(options.block)
+            .location(options.location)
+            .operand(pointer)
+            .result_type(result_ty)
+            .build();
+
+        Ok(Self { operation })
+    }
+
+    fn from_operation(operation: Ref<Operation>) -> MlirResult<Self> {
+        let actual = operation.read().name.clone();
+        if actual != Self::NAME {
+            return Err(LlvmDialectError::UnexpectedOperation { expected: Self::NAME.to_string(), actual }.into());
+        }
+
+        let (operand_count, result_count, pointer) = {
+            let op = operation.read();
+            (op.operands.len(), op.results.len(), op.operands.first().cloned())
+        };
+
+        if operand_count != 1 {
+            return Err(LlvmDialectError::OperandCount { op: Self::NAME, expected: 1, actual: operand_count }.into());
+        }
+        if result_count != 1 {
+            return Err(LlvmDialectError::ResultCount { op: Self::NAME, expected: 1, actual: result_count }.into());
+        }
+
+        check_pointer_operand(Self::NAME, &pointer.expect("operand count checked"))?;
+        Ok(Self { operation })
+    }
+}
+
+pub fn load(
+    context: &mut Context,
+    pointer: impl IntoRef<Value>,
+    result_ty: impl IntoRef<Type>,
+) -> MlirResult<Ref<Value>> {
+    Ok(<LoadOp as Op>::create(context, (pointer.into_ref(), result_ty.into_ref()), ())?.result())
+}
+
+// ====================================================================================== //
+//              Store Op
+// ====================================================================================== //
+
+pub struct StoreOp {
+    pub operation: Ref<Operation>,
+}
+
+impl StoreOp {
+    pub const NAME: &'static str = "llvm.store";
+
+    pub fn value(&self) -> Ref<Value> {
+        self.operation.read().operands[0].clone()
+    }
+
+    pub fn pointer(&self) -> Ref<Value> {
+        self.operation.read().operands[1].clone()
+    }
+}
+
+impl Op for StoreOp {
+    type Args = (Ref<Value>, Ref<Value>);
+
+    fn create_impl(context: &mut Context, (value, pointer): Self::Args, options: OperationBuilderOptions) -> MlirResult<Self> {
+        check_pointer_operand(Self::NAME, &pointer)?;
+
+        let operation = context
+            .operation_builder(Self::NAME)
+            .insert_into(options.block)
+            .location(options.location)
+            .operand(value)
+            .operand(pointer)
+            .build();
+
+        Ok(Self { operation })
+    }
+
+    fn from_operation(operation: Ref<Operation>) -> MlirResult<Self> {
+        let actual = operation.read().name.clone();
+        if actual != Self::NAME {
+            return Err(LlvmDialectError::UnexpectedOperation { expected: Self::NAME.to_string(), actual }.into());
+        }
+
+        let (operand_count, result_count, pointer) = {
+            let op = operation.read();
+            (op.operands.len(), op.results.len(), op.operands.get(1).cloned())
+        };
+
+        if operand_count != 2 {
+            return Err(LlvmDialectError::OperandCount { op: Self::NAME, expected: 2, actual: operand_count }.into());
+        }
+        if result_count != 0 {
+            return Err(LlvmDialectError::ResultCount { op: Self::NAME, expected: 0, actual: result_count }.into());
+        }
+
+        check_pointer_operand(Self::NAME, &pointer.expect("operand count checked"))?;
+        Ok(Self { operation })
+    }
+}
+
+pub fn store(
+    context: &mut Context,
+    value: impl IntoRef<Value>,
+    pointer: impl IntoRef<Value>,
+) -> MlirResult<StoreOp> {
+    <StoreOp as Op>::create(context, (value.into_ref(), pointer.into_ref()), ())
+}
+
+// ====================================================================================== //
+//              Global Op
+// ====================================================================================== //
+
+/// 检查 global 的 initializer 是否存在且有类型，并且类型和 global_type 一致
+fn validate_global_initializer(
+    global_type: &Ref<Type>,
+    initializer: Option<&Ref<Attribute>>,
+) -> MlirResult<()> {
+    let Some(initializer) = initializer else {
+        return Ok(());
+    };
+    let guard = initializer.read();
+    let initializer_ty = guard.ty().ok_or(LlvmDialectError::GlobalInitializerRequiresType)?;
+    if !initializer_ty.read().eq(&global_type.read()) {
+        return Err(LlvmDialectError::GlobalInitializerTypeMismatch {
+            expected: global_type.read().display(),
+            actual: initializer_ty.read().display(),
+        }
+        .into());
+    }
+    Ok(())
+}
+
+/// 检查 constant 属性存在时必须是 unit
+fn validate_global_constant(operation: &Ref<Operation>, op_name: &'static str) -> MlirResult<()> {
+    let Some(attr) = operation.read().attributes.get("constant").cloned() else {
+        return Ok(());
+    };
+    if attr.read().data_ref::<UnitAttr>().is_none() {
+        return Err(LlvmDialectError::InvalidAttribute { op: op_name, attribute: "constant" }.into());
+    }
+    Ok(())
+}
+
+/// 读取 constant 标志，不存在时返回 false
+fn read_global_constant(operation: &Ref<Operation>) -> bool {
+    let Some(attr) = operation.read().attributes.get("constant").cloned() else {
+        return false;
+    };
+    attr.read().data_ref::<UnitAttr>().is_some()
+}
+
+/// 检查 addr_space 属性合法并返回地址空间编号，不存在时返回 0
+fn read_global_addr_space(operation: &Ref<Operation>, op_name: &'static str) -> MlirResult<u32> {
+    let Some(attr) = operation.read().attributes.get("addr_space").cloned() else {
+        return Ok(0);
+    };
+    let guard = attr.read();
+    let value = guard
+        .data_ref::<IntegerAttr>()
+        .map(|attr| attr.value)
+        .ok_or_else(|| LlvmDialectError::InvalidAttribute { op: op_name, attribute: "addr_space" })?;
+    u32::try_from(value)
+        .map_err(|_| LlvmDialectError::InvalidAttribute { op: op_name, attribute: "addr_space" }.into())
+}
+
+pub struct GlobalOp {
+    pub operation: Ref<Operation>,
+}
+
+impl GlobalOp {
+    pub const NAME: &'static str = "llvm.mlir.global";
+
+    pub fn name(&self) -> String {
+        self.operation.read().get_attr_str("sym_name").expect("validated sym_name")
+    }
+
+    pub fn global_type(&self) -> Ref<Type> {
+        self.operation.read().get_attr_type("global_type").expect("validated global_type")
+    }
+
+    pub fn initializer(&self) -> Option<Ref<Attribute>> {
+        self.operation.read().attributes.get("initializer").cloned()
+    }
+
+    pub fn is_constant(&self) -> bool {
+        read_global_constant(&self.operation)
+    }
+
+    pub fn address_space(&self) -> u32 {
+        read_global_addr_space(&self.operation, Self::NAME).expect("validated addr_space")
+    }
+}
+
+impl Op for GlobalOp {
+    type Args = (String, Ref<Type>, Option<Ref<Attribute>>, bool, u32);
+
+    fn create_impl(
+        context: &mut Context,
+        (name, global_type, initializer, constant, addr_space): Self::Args,
+        options: OperationBuilderOptions,
+    ) -> MlirResult<Self> {
+        validate_global_initializer(&global_type, initializer.as_ref())?;
+
+        let sym_name = context.attr_string(name);
+        let type_attr = context.attr_type(global_type);
+        let constant_attr: Option<Ref<Attribute>> = if constant { Some(context.attr_unit()) } else { None };
+        let addr_space_attr: Option<Ref<Attribute>> = if addr_space == 0 {
+            None
+        } else {
+            let i32_ty = context.type_i32();
+            Some(context.attr_integer(addr_space as i64, i32_ty))
+        };
+
+        let mut builder = context
+            .operation_builder(Self::NAME)
+            .insert_into(options.block)
+            .location(options.location)
+            .attribute("sym_name", sym_name)
+            .attribute("global_type", type_attr);
+        if let Some(initializer) = initializer {
+            builder = builder.attribute("initializer", initializer);
+        }
+        if let Some(attr) = constant_attr {
+            builder = builder.attribute("constant", attr);
+        }
+        if let Some(attr) = addr_space_attr {
+            builder = builder.attribute("addr_space", attr);
+        }
+
+        Ok(Self { operation: builder.build() })
+    }
+
+    fn from_operation(operation: Ref<Operation>) -> MlirResult<Self> {
+        let actual = operation.read().name.clone();
+        if actual != Self::NAME {
+            return Err(LlvmDialectError::UnexpectedOperation { expected: Self::NAME.to_string(), actual }.into());
+        }
+
+        let (operand_count, result_count, global_type, initializer) = {
+            let op = operation.read();
+            let _name = op.get_attr_str("sym_name")?;
+            let global_type = op.get_attr_type("global_type")?;
+            let initializer = op.attributes.get("initializer").cloned();
+            (op.operands.len(), op.results.len(), global_type, initializer)
+        };
+
+        if operand_count != 0 {
+            return Err(LlvmDialectError::OperandCount { op: Self::NAME, expected: 0, actual: operand_count }.into());
+        }
+        if result_count != 0 {
+            return Err(LlvmDialectError::ResultCount { op: Self::NAME, expected: 0, actual: result_count }.into());
+        }
+
+        validate_global_initializer(&global_type, initializer.as_ref())?;
+        validate_global_constant(&operation, Self::NAME)?;
+        let _ = read_global_addr_space(&operation, Self::NAME)?;
+
+        Ok(Self { operation })
+    }
+}
+
+pub fn global(
+    context: &mut Context,
+    name: impl Into<String>,
+    global_type: impl IntoRef<Type>,
+    initializer: Option<Ref<Attribute>>,
+    constant: bool,
+    addr_space: u32,
+) -> MlirResult<GlobalOp> {
+    <GlobalOp as Op>::create(
+        context,
+        (name.into(), global_type.into_ref(), initializer, constant, addr_space),
+        (),
+    )
+}
+
+// ====================================================================================== //
+//              AddressOf Op
+// ====================================================================================== //
+
+pub struct AddressOfOp {
+    pub operation: Ref<Operation>,
+}
+
+impl AddressOfOp {
+    pub const NAME: &'static str = "llvm.mlir.addressof";
+
+    pub fn global_name(&self) -> String {
+        self.operation.read().get_attr_symbol_ref("global_name").expect("validated global_name")
+    }
+
+    pub fn result(&self) -> Ref<Value> {
+        self.operation.read().results[0].clone()
+    }
+}
+
+impl Op for AddressOfOp {
+    type Args = (String, Ref<Type>);
+
+    fn create_impl(
+        context: &mut Context,
+        (global_name, result_ty): Self::Args,
+        options: OperationBuilderOptions,
+    ) -> MlirResult<Self> {
+        check_pointer_result(Self::NAME, &result_ty)?;
+        let global_name_attr = context.attr_flat_symbol_ref(global_name);
+
+        let operation = context
+            .operation_builder(Self::NAME)
+            .insert_into(options.block)
+            .location(options.location)
+            .attribute("global_name", global_name_attr)
+            .result_type(result_ty)
+            .build();
+
+        Ok(Self { operation })
+    }
+
+    fn from_operation(operation: Ref<Operation>) -> MlirResult<Self> {
+        let actual = operation.read().name.clone();
+        if actual != Self::NAME {
+            return Err(LlvmDialectError::UnexpectedOperation { expected: Self::NAME.to_string(), actual }.into());
+        }
+
+        let (operand_count, result_count, result_ty) = {
+            let op = operation.read();
+            let _global_name = op.get_attr_symbol_ref("global_name")?;
+            let result_ty = if op.results.len() == 1 {
+                Some(op.results[0].read().ty.clone())
+            } else {
+                None
+            };
+            (op.operands.len(), op.results.len(), result_ty)
+        };
+
+        if operand_count != 0 {
+            return Err(LlvmDialectError::OperandCount { op: Self::NAME, expected: 0, actual: operand_count }.into());
+        }
+        if result_count != 1 {
+            return Err(LlvmDialectError::ResultCount { op: Self::NAME, expected: 1, actual: result_count }.into());
+        }
+
+        check_pointer_result(Self::NAME, &result_ty.expect("result count checked"))?;
+        Ok(Self { operation })
+    }
+}
+
+pub fn addressof(
+    context: &mut Context,
+    global_name: impl Into<String>,
+    result_ty: impl IntoRef<Type>,
+) -> MlirResult<Ref<Value>> {
+    Ok(<AddressOfOp as Op>::create(context, (global_name.into(), result_ty.into_ref()), ())?.result())
+}
+
+// ====================================================================================== //
+//              Tests
+// ====================================================================================== //
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        MlirError, insertion_point,
+        ir::{Context, Module},
+    };
+
+    fn dummy_value(context: &mut Context, ty: &Ref<Type>) -> Ref<Value> {
+        let operation = context.operation_builder("test.value").result_type(ty.clone()).build();
+        operation.read().results[0].clone()
+    }
+
+    #[test]
+    fn builds_load_and_store() {
+        let mut context = Context::new();
+        let module = Module::create(&mut context);
+        let i32_ty = context.type_i32();
+        let ptr_ty = PointerType::get(&mut context, 0);
+        let pointer = dummy_value(&mut context, &ptr_ty);
+        insertion_point!(context, module.body.clone());
+
+        let loaded = load(&mut context, &pointer, i32_ty.clone()).expect("load");
+        let stored = store(&mut context, &loaded, &pointer).expect("store");
+
+        assert_eq!(loaded.read().ty.read().display(), "i32");
+
+        let ops = module.body.read().operations.clone();
+        assert_eq!(ops.len(), 2);
+        {
+            let op = ops[0].read();
+            assert_eq!(op.name, "llvm.load");
+            assert_eq!(op.operands.len(), 1);
+            assert_eq!(op.results.len(), 1);
+            assert!(op.operands[0] == pointer);
+        }
+        {
+            let op = ops[1].read();
+            assert_eq!(op.name, "llvm.store");
+            assert_eq!(op.operands.len(), 2);
+            assert!(op.results.is_empty());
+            assert!(op.operands[0] == loaded);
+            assert!(op.operands[1] == pointer);
+        }
+
+        let load_view = LoadOp::from_operation(ops[0].clone()).expect("load view");
+        assert!(load_view.pointer() == pointer);
+        assert!(load_view.result() == loaded);
+        let store_view = StoreOp::from_operation(ops[1].clone()).expect("store view");
+        assert!(store_view.value() == loaded);
+        assert!(store_view.pointer() == pointer);
+        assert!(stored.operation == ops[1]);
+    }
+
+    #[test]
+    fn supports_address_space_pointers() {
+        let mut context = Context::new();
+        let module = Module::create(&mut context);
+        let f32_ty = context.type_f32();
+        let ptr_ty = PointerType::get(&mut context, 1);
+        let pointer = dummy_value(&mut context, &ptr_ty);
+        insertion_point!(context, module.body.clone());
+
+        let loaded = load(&mut context, &pointer, f32_ty).expect("load");
+        assert_eq!(loaded.read().ty.read().display(), "f32");
+
+        let rendered = module.to_string();
+        assert!(rendered.contains("\"llvm.load\""));
+        assert!(rendered.contains("!llvm.ptr<1>"));
+    }
+
+    #[test]
+    fn rejects_non_pointer_operands() {
+        let mut context = Context::new();
+        let module = Module::create(&mut context);
+        let i32_ty = context.type_i32();
+        let not_ptr = dummy_value(&mut context, &i32_ty);
+        insertion_point!(context, module.body.clone());
+
+        let err = load(&mut context, &not_ptr, i32_ty.clone()).err().expect("should reject");
+        assert!(matches!(err, MlirError::Dialect("llvm", message) if message.contains("pointer")));
+
+        let err = store(&mut context, &not_ptr, &not_ptr).err().expect("should reject");
+        assert!(matches!(err, MlirError::Dialect("llvm", message) if message.contains("pointer")));
+    }
+
+    #[test]
+    fn from_operation_checks_shape_and_pointer() {
+        let mut context = Context::new();
+        let i32_ty = context.type_i32();
+        let pointer = dummy_value(&mut context, &i32_ty);
+
+        let load = context
+            .operation_builder("llvm.load")
+            .operand(pointer.clone())
+            .result_type(i32_ty.clone())
+            .build();
+        let err = LoadOp::from_operation(load).err().expect("should reject");
+        assert!(matches!(err, MlirError::Dialect("llvm", message) if message.contains("pointer")));
+
+        let load_no_operand = context.operation_builder("llvm.load").result_type(i32_ty.clone()).build();
+        let err = LoadOp::from_operation(load_no_operand).err().expect("should reject");
+        assert!(matches!(err, MlirError::Dialect("llvm", message) if message.contains("expects 1 operands")));
+
+        let store = context
+            .operation_builder("llvm.store")
+            .operands([pointer.clone(), pointer])
+            .result_type(i32_ty)
+            .build();
+        let err = StoreOp::from_operation(store).err().expect("should reject");
+        assert!(matches!(err, MlirError::Dialect("llvm", message) if message.contains("expects 0 results")));
+    }
+
+    #[test]
+    fn builds_global_and_addressof() {
+        let mut context = Context::new();
+        let module = Module::create(&mut context);
+        let i32_ty = context.type_i32();
+        let ptr_ty = PointerType::get(&mut context, 3);
+        let initializer = context.attr_integer(7, i32_ty.clone());
+        insertion_point!(context, module.body.clone());
+
+        let global_op = global(&mut context, "answer", i32_ty, Some(initializer), true, 3).expect("global");
+        let pointer = addressof(&mut context, "answer", ptr_ty).expect("addressof");
+
+        let ops = module.body.read().operations.clone();
+        assert_eq!(ops.len(), 2);
+        {
+            let op = ops[0].read();
+            assert_eq!(op.name, "llvm.mlir.global");
+            assert!(op.operands.is_empty());
+            assert!(op.results.is_empty());
+            assert_eq!(op.attributes["sym_name"].read().display(), "\"answer\"");
+            assert_eq!(op.attributes["global_type"].read().display(), "i32");
+            assert_eq!(op.attributes["initializer"].read().display(), "7 : i32");
+            assert_eq!(op.attributes["constant"].read().display(), "unit");
+            assert_eq!(op.attributes["addr_space"].read().display(), "3 : i32");
+        }
+        {
+            let op = ops[1].read();
+            assert_eq!(op.name, "llvm.mlir.addressof");
+            assert!(op.operands.is_empty());
+            assert_eq!(op.results.len(), 1);
+            assert_eq!(op.attributes["global_name"].read().display(), "@answer");
+            assert_eq!(op.results[0].read().ty.read().display(), "!llvm.ptr<3>");
+        }
+        assert_eq!(pointer.read().ty.read().display(), "!llvm.ptr<3>");
+
+        let view = GlobalOp::from_operation(ops[0].clone()).expect("global view");
+        assert_eq!(view.name(), "answer");
+        assert_eq!(view.global_type().read().display(), "i32");
+        assert_eq!(view.initializer().expect("initializer").read().display(), "7 : i32");
+        assert!(view.is_constant());
+        assert_eq!(view.address_space(), 3);
+        assert!(global_op.operation == ops[0]);
+
+        let address_view = AddressOfOp::from_operation(ops[1].clone()).expect("address view");
+        assert_eq!(address_view.global_name(), "answer");
+        assert!(address_view.result() == pointer);
+
+        let rendered = module.to_string();
+        assert!(rendered.contains("\"llvm.mlir.global\""));
+        assert!(rendered.contains("\"llvm.mlir.addressof\""));
+        assert!(rendered.contains("!llvm.ptr<3>"));
+    }
+
+    #[test]
+    fn global_defaults_omit_optional_attributes() {
+        let mut context = Context::new();
+        let module = Module::create(&mut context);
+        let i32_ty = context.type_i32();
+        insertion_point!(context, module.body.clone());
+
+        let _ = global(&mut context, "g", i32_ty, None, false, 0).expect("global");
+
+        let ops = module.body.read().operations.clone();
+        {
+            let op = ops[0].read();
+            assert_eq!(op.attributes.len(), 2);
+            assert!(op.attributes.contains_key("sym_name"));
+            assert!(op.attributes.contains_key("global_type"));
+        }
+
+        let view = GlobalOp::from_operation(ops[0].clone()).expect("global view");
+        assert!(view.initializer().is_none());
+        assert!(!view.is_constant());
+        assert_eq!(view.address_space(), 0);
+    }
+
+    #[test]
+    fn global_validates_initializer_and_addr_space() {
+        let mut context = Context::new();
+        let module = Module::create(&mut context);
+        let i32_ty = context.type_i32();
+        let f32_ty = context.type_f32();
+        let bad_initializer = context.attr_float(1.5, f32_ty);
+        insertion_point!(context, module.body.clone());
+
+        let err = global(&mut context, "g", i32_ty.clone(), Some(bad_initializer), false, 0)
+            .err()
+            .expect("should reject");
+        assert!(matches!(err, MlirError::Dialect("llvm", message) if message.contains("initializer")));
+
+        let sym_name = context.attr_string("g");
+        let global_type = context.attr_type(i32_ty);
+        let bad_addr_space = context.attr_string("shared");
+        let operation = context
+            .operation_builder("llvm.mlir.global")
+            .attribute("sym_name", sym_name)
+            .attribute("global_type", global_type)
+            .attribute("addr_space", bad_addr_space)
+            .build();
+        let err = GlobalOp::from_operation(operation).err().expect("should reject");
+        assert!(matches!(err, MlirError::Dialect("llvm", message) if message.contains("addr_space")));
+    }
+
+    #[test]
+    fn addressof_validates_result_and_global_name() {
+        let mut context = Context::new();
+        let module = Module::create(&mut context);
+        let i32_ty = context.type_i32();
+        insertion_point!(context, module.body.clone());
+
+        let err = addressof(&mut context, "g", i32_ty.clone()).err().expect("should reject");
+        assert!(matches!(err, MlirError::Dialect("llvm", message) if message.contains("pointer result")));
+
+        let global_name = context.attr_flat_symbol_ref("g");
+        let operation = context
+            .operation_builder("llvm.mlir.addressof")
+            .attribute("global_name", global_name)
+            .result_type(i32_ty)
+            .build();
+        let err = AddressOfOp::from_operation(operation).err().expect("should reject");
+        assert!(matches!(err, MlirError::Dialect("llvm", message) if message.contains("pointer result")));
+
+        let ptr_ty = PointerType::get(&mut context, 0);
+        let operation = context.operation_builder("llvm.mlir.addressof").result_type(ptr_ty).build();
+        let err = AddressOfOp::from_operation(operation).err().expect("should reject");
+        assert!(matches!(err, MlirError::AttrNotFound(name) if name == "global_name"));
+    }
+
+    #[test]
+    fn parses_generic_i32_global() {
+        let src = r#""builtin.module"() ({
+  ^bb0:
+    "llvm.mlir.global"() {addr_space = 3 : i32, constant = unit, global_type = i32, initializer = 7 : i32, sym_name = "answer"} : () -> ()
+}) : () -> ()
+"#;
+
+        let mut context = Context::new();
+        let module = Module::parse(&mut context, src).expect("parse");
+        let op = module.body.read().operations[0].clone();
+        let view = GlobalOp::from_operation(op).expect("global view");
+
+        assert_eq!(view.name(), "answer");
+        assert_eq!(view.global_type().read().display(), "i32");
+        assert_eq!(view.address_space(), 3);
+        assert!(view.is_constant());
+        assert_eq!(view.initializer().expect("initializer").read().display(), "7 : i32");
+    }
+}

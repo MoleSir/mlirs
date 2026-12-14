@@ -70,6 +70,18 @@ pub enum LlvmDialectError {
 
     #[error("invalid comparison predicate `{predicate}` for {op}")]
     InvalidPredicate { op: &'static str, predicate: String },
+
+    #[error("expected pointer operand for {op}, got {actual}")]
+    ExpectedPointerType { op: &'static str, actual: String },
+
+    #[error("expected pointer result type for {op}, got {actual}")]
+    ExpectedPointerResult { op: &'static str, actual: String },
+
+    #[error("llvm.mlir.global initializer must be a typed attribute")]
+    GlobalInitializerRequiresType,
+
+    #[error("llvm.mlir.global initializer type {actual} does not match global type {expected}")]
+    GlobalInitializerTypeMismatch { expected: String, actual: String },
 }
 
 impl From<LlvmDialectError> for MlirError {
