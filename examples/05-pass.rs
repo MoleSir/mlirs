@@ -3,7 +3,7 @@ use mlirs::dialects::{arith, func};
 use mlirs::ir::{Context, F32Type, Module, Op, Operation, ValueOwner};
 use mlirs::pass::PassManager;
 use mlirs::pass::rewriter::{PatternResult, PatternRewriter};
-use mlirs::{Ref, insertion_point, MlirResult};
+use mlirs::{MlirResult, Ref, insertion_point};
 
 fn main() -> anyhow::Result<()> {
     module1()?;
@@ -17,14 +17,15 @@ fn module1() -> anyhow::Result<()> {
 
     {
         insertion_point!(context, module.body.clone());
-        mlirs::func_op!(context,
+        mlirs::func_op!(
+            context,
             fn calculate(a: f32, b: f32) -> MlirResult<()> {
                 let zero = arith::constant(&mut context, &f32, 0.0)?;
-                let one  = arith::constant(&mut context, &f32, 1.0)?;
+                let one = arith::constant(&mut context, &f32, 1.0)?;
                 let x = arith::addf(&mut context, &a, &b)?;
                 let y = arith::addf(&mut context, &x, &zero)?;
                 let z = arith::mulf(&mut context, &y, &one)?;
-        
+
                 func::return_(&mut context, [&z])?;
                 Ok(())
             }
@@ -47,7 +48,9 @@ fn module1() -> anyhow::Result<()> {
             ValueOwner::OperationResult(rhs_op) => rhs_op,
         };
 
-        if let Ok(v) = rhs_op.read().get_attr_float("value") && v == 0.0 {
+        if let Ok(v) = rhs_op.read().get_attr_float("value")
+            && v == 0.0
+        {
             rewriter.replace_op(operation, vec![lhs])?;
             Ok(PatternResult::NoMatch)
         } else {
@@ -67,7 +70,9 @@ fn module1() -> anyhow::Result<()> {
             ValueOwner::OperationResult(rhs_op) => rhs_op,
         };
 
-        if let Ok(v) = rhs_op.read().get_attr_float("value") && v == 1.0 {
+        if let Ok(v) = rhs_op.read().get_attr_float("value")
+            && v == 1.0
+        {
             rewriter.replace_op(operation, vec![lhs])?;
             Ok(PatternResult::NoMatch)
         } else {
@@ -82,5 +87,4 @@ fn module1() -> anyhow::Result<()> {
     println!("After: \n{}", module);
 
     Ok(())
-
 }

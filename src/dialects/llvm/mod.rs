@@ -1,6 +1,14 @@
-use crate::{Ref, ir::{Context, Dialect, DialectDefine}};
+mod error;
+mod operation;
+mod types;
+pub use error::*;
+pub use operation::*;
+pub use types::*;
 
-pub mod types;
+use crate::{
+    Ref,
+    ir::{Context, Dialect, DialectDefine},
+};
 
 pub struct LlvmDialect;
 

@@ -1,0 +1,79 @@
+use crate::MlirError;
+
+#[derive(Debug, thiserror::Error)]
+pub enum LlvmDialectError {
+    #[error("expected operation `{expected}`, but got `{actual}`")]
+    UnexpectedOperation { expected: String, actual: String },
+
+    #[error("llvm.mlir.constant requires an integer or float attribute")]
+    ConstantRequiresNumericValue,
+
+    #[error("llvm.mlir.constant value must be a typed attribute")]
+    ConstantRequiresTypedValue,
+
+    #[error("llvm.mlir.constant expects exactly one result, found {0}")]
+    ConstantResultCount(usize),
+
+    #[error("llvm.mlir.constant expects no operands, found {0}")]
+    ConstantOperandCount(usize),
+
+    #[error("llvm.mlir.constant result type does not match value attribute type")]
+    ConstantResultTypeMismatch,
+
+    #[error("expect llvm function type, but got {0}")]
+    ExpectFunctionType(String),
+
+    #[error("llvm.func arguments out of range {0} >= {1}")]
+    ArgumentIndexOutOfRange(usize, usize),
+
+    #[error("llvm.func expects no operands, found {0}")]
+    FunctionOperandCount(usize),
+
+    #[error("llvm.func expects no results, found {0}")]
+    FunctionResultCount(usize),
+
+    #[error("llvm.func expects {expected} block arguments, found {actual}")]
+    FunctionArgumentCount { expected: usize, actual: usize },
+
+    #[error("llvm.func argument {index} type mismatch: expected {expected}, got {actual}")]
+    FunctionArgumentTypeMismatch { index: usize, expected: String, actual: String },
+
+    #[error("llvm.return expects zero or one operand, found {0}")]
+    ReturnOperandCount(usize),
+
+    #[error("llvm.return expects no results, found {0}")]
+    ReturnResultCount(usize),
+
+    #[error("llvm.call expects at most one result, found {0}")]
+    CallResultCount(usize),
+
+    #[error("{op} expects {expected} operands, found {actual}")]
+    OperandCount { op: &'static str, expected: usize, actual: usize },
+
+    #[error("{op} expects {expected} results, found {actual}")]
+    ResultCount { op: &'static str, expected: usize, actual: usize },
+
+    #[error("expected integer operand for {op}, got {actual}")]
+    ExpectedIntegerType { op: &'static str, actual: String },
+
+    #[error("expected float operand for {op}, got {actual}")]
+    ExpectedFloatType { op: &'static str, actual: String },
+
+    #[error("{op} operands must have the same type, got {lhs} and {rhs}")]
+    OperandTypeMismatch { op: &'static str, lhs: String, rhs: String },
+
+    #[error("{op} result type {actual} does not match operand type {expected}")]
+    ResultTypeMismatch { op: &'static str, expected: String, actual: String },
+
+    #[error("{op} has invalid `{attribute}` attribute")]
+    InvalidAttribute { op: &'static str, attribute: &'static str },
+
+    #[error("invalid comparison predicate `{predicate}` for {op}")]
+    InvalidPredicate { op: &'static str, predicate: String },
+}
+
+impl From<LlvmDialectError> for MlirError {
+    fn from(error: LlvmDialectError) -> Self {
+        MlirError::Dialect("llvm", error.to_string())
+    }
+}

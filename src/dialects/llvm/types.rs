@@ -1,5 +1,8 @@
+use crate::{
+    IntoRef, Ref,
+    ir::{Context, Type, TypeData},
+};
 use std::any::Any;
-use crate::{IntoRef, Ref, ir::{Context, Type, TypeData}};
 
 // ====================================================================================== //
 //               PointerType
@@ -78,8 +81,8 @@ pub struct StructType {
 }
 
 impl StructType {
-    pub fn new<I>(fields: I, packed: bool) -> Self 
-    where   
+    pub fn new<I>(fields: I, packed: bool) -> Self
+    where
         I: IntoIterator,
         I::Item: IntoRef<Type>,
     {
@@ -87,8 +90,8 @@ impl StructType {
         Self { fields, packed }
     }
 
-    pub fn get<I>(context: &mut Context, fields: I, packed: bool) -> Ref<Type> 
-    where   
+    pub fn get<I>(context: &mut Context, fields: I, packed: bool) -> Ref<Type>
+    where
         I: IntoIterator,
         I::Item: IntoRef<Type>,
     {
@@ -102,18 +105,15 @@ impl TypeData for StructType {
         let fields_str: Vec<String> = self.fields.iter().map(|t| t.read().display()).collect();
         let fields_str = fields_str.join(", ");
         let packed_str = if self.packed { "packed " } else { "" };
-        format!("!llvm.struct<{}({})>", packed_str, fields_str) 
+        format!("!llvm.struct<{}({})>", packed_str, fields_str)
     }
 
     fn eq(&self, other: &dyn TypeData) -> bool {
-        (other as &dyn Any)
-        .downcast_ref::<Self>()
-        .is_some_and(|other| {
+        (other as &dyn Any).downcast_ref::<Self>().is_some_and(|other| {
             if self.fields.len() != other.fields.len() {
                 return false;
             }
-            let fields_eq = self.fields.iter().zip(other.fields.iter())
-                .all(|(t1, t2)| t1.read().eq(&t2.read()));
+            let fields_eq = self.fields.iter().zip(other.fields.iter()).all(|(t1, t2)| t1.read().eq(&t2.read()));
             fields_eq && (self.packed == other.packed)
         })
     }
@@ -138,9 +138,7 @@ impl TypeData for VoidType {
     }
 
     fn eq(&self, other: &dyn TypeData) -> bool {
-        (other as &dyn Any)
-            .downcast_ref::<Self>()
-            .is_some()
+        (other as &dyn Any).downcast_ref::<Self>().is_some()
     }
 }
 
@@ -155,19 +153,19 @@ pub struct FunctionType {
 }
 
 impl FunctionType {
-    pub fn new<I>(result: impl IntoRef<Type>, params: I, variadic: bool) -> Self 
-    where   
+    pub fn new<I>(result: impl IntoRef<Type>, params: I, variadic: bool) -> Self
+    where
         I: IntoIterator,
-        I::Item: IntoRef<Type> 
+        I::Item: IntoRef<Type>,
     {
         let params = params.into_iter().map(|p| p.into_ref()).collect();
         Self { result: result.into_ref(), params, variadic }
     }
 
     pub fn get<I>(context: &mut Context, result: impl IntoRef<Type>, params: I, variadic: bool) -> Ref<Type>
-    where   
+    where
         I: IntoIterator,
-        I::Item: IntoRef<Type> 
+        I::Item: IntoRef<Type>,
     {
         let dialect = super::LlvmDialect::dialect(context);
         context.intern_type(dialect, Self::new(result, params, variadic))
@@ -186,16 +184,13 @@ impl TypeData for FunctionType {
     }
 
     fn eq(&self, other: &dyn TypeData) -> bool {
-        (other as &dyn Any)
-            .downcast_ref::<Self>()
-            .is_some_and(|other| {
-                if self.params.len() != other.params.len() {
-                    return false;
-                }
-                let params_eq = self.params.iter().zip(other.params.iter())
-                    .all(|(t1, t2)| t1.read().eq(&t2.read()));
-                params_eq && (self.result.read().eq(&other.result.read())) && (self.variadic == other.variadic)
-            })
+        (other as &dyn Any).downcast_ref::<Self>().is_some_and(|other| {
+            if self.params.len() != other.params.len() {
+                return false;
+            }
+            let params_eq = self.params.iter().zip(other.params.iter()).all(|(t1, t2)| t1.read().eq(&t2.read()));
+            params_eq && (self.result.read().eq(&other.result.read())) && (self.variadic == other.variadic)
+        })
     }
 }
 
