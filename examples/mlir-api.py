@@ -3,7 +3,6 @@ from mlir.dialects import func, arith, tensor, linalg
 from mlir.rewrite import RewritePatternSet
 from mlir.passmanager import PassManager
 d = AffineAddExpr.get_dim
-PassManager.add()
 
 with Context(), Location.unknown():
     m = Module.create()
