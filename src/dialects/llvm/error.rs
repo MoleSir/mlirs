@@ -82,6 +82,18 @@ pub enum LlvmDialectError {
 
     #[error("llvm.mlir.global initializer type {actual} does not match global type {expected}")]
     GlobalInitializerTypeMismatch { expected: String, actual: String },
+
+    #[error("{op} condition must be i1, got {actual}")]
+    ExpectedI1Condition { op: &'static str, actual: String },
+
+    #[error("{op} expects {expected} successors, found {actual}")]
+    SuccessorCount { op: &'static str, expected: usize, actual: usize },
+
+    #[error("{op} expects {expected} block operands, found {actual}")]
+    BlockOperandCount { op: &'static str, expected: usize, actual: usize },
+
+    #[error("{op} block operand {index} type mismatch: expected {expected}, got {actual}")]
+    BlockOperandTypeMismatch { op: &'static str, index: usize, expected: String, actual: String },
 }
 
 impl From<LlvmDialectError> for MlirError {

@@ -59,6 +59,22 @@
 - `llvm.icmp`：整数比较，2 operands，1 result（`i1`），"predicate" 是字符串谓词；
 - `llvm.fcmp`：浮点比较，2 operands，1 result（`i1`），"predicate" 是字符串谓词。
 
+### Control
+
+- `llvm.select`：按条件选择值，
+  - operand 0 是 `i1` condition，operand 1 是 true value，operand 2 是 false value；
+  - 1 result，类型与 true/false value 一致；
+  - true/false value 类型必须相同；
+- `llvm.br`：无条件跳转，
+  - operands 是传给目标 block 参数的值；
+  - 1 successor，0 results；
+  - operands 数量和类型必须匹配目标 block 的参数；
+- `llvm.cond_br`：条件跳转，
+  - operand 0 是 `i1` condition；
+  - 2 successors，依次是 true dest、false dest；
+  - 0 results；
+  - 目前不支持向 true/false block 传递 block 参数。
+
 ### Memory
 
 - `llvm.load`：从 pointer 读取值，
@@ -78,9 +94,6 @@
   - 1 result，pointer 类型，地址空间由 address_space 决定；
   - "element_type" 属性是 TypeAttr，指定每个元素的类型；
   - 分配大小为 count * sizeof(element_type)，随函数返回释放。
-
-### Global
-
 - `llvm.mlir.global`：定义全局对象，
   - "sym_name"：全局符号名；
   - "global_type"：全局对象类型；
@@ -93,3 +106,13 @@
   - 0 operands，1 result；
   - result 必须是 pointer 类型，需显式指定（例如 `!llvm.ptr<3>`）；
   - 可用 `GlobalOp::addressof` 根据 global 的地址空间自动构造 pointer 类型。
+
+### Inline Asm
+
+- `llvm.inline_asm`：嵌入目标汇编/PTX，
+  - "asm_string" 属性是汇编模板字符串，使用 `$0`、`$1` 引用操作数；
+  - "constraints" 属性是 LLVM inline asm 约束字符串；
+  - "has_side_effects" 是可选 unit 属性，表示有副作用；
+  - operands 是输入操作数，results 是输出值，可多个；
+  - 当前不校验 constraints 与 operands/results 数量是否匹配。
+

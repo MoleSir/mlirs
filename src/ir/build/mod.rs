@@ -17,6 +17,7 @@ impl Context {
             location: None,
             operands: Vec::new(),
             result_types: Vec::new(),
+            successors: Vec::new(),
             attributes: BTreeMap::new(),
         }
     }
@@ -77,6 +78,7 @@ pub struct OperationBuilder<'a> {
     location: Option<Ref<Location>>,
     operands: Vec<Ref<Value>>,
     result_types: Vec<Ref<Type>>,
+    successors: Vec<Ref<Block>>,
     attributes: BTreeMap<String, Ref<Attribute>>,
 }
 
@@ -124,6 +126,20 @@ impl<'a> OperationBuilder<'a> {
         self
     }
 
+    pub fn successor(mut self, block: impl IntoRef<Block>) -> Self {
+        self.successors.push(block.into_ref());
+        self
+    }
+
+    pub fn successors<I>(mut self, blocks: I) -> Self
+    where
+        I: IntoIterator,
+        I::Item: IntoRef<Block>,
+    {
+        self.successors.extend(blocks.into_iter().map(|block| block.into_ref()));
+        self
+    }
+
     pub fn operation(&self) -> Ref<Operation> {
         self.operation.clone()
     }
@@ -148,7 +164,7 @@ impl<'a> OperationBuilder<'a> {
     }
 
     pub fn build(self) -> Ref<Operation> {
-        let Self { context, operation, parent, location, operands, result_types, attributes } = self;
+        let Self { context, operation, parent, location, operands, result_types, successors, attributes } = self;
 
         for operand in operands.iter() {
             operand.write().add_used_operation(operation.clone())
@@ -162,6 +178,7 @@ impl<'a> OperationBuilder<'a> {
         {
             let mut op = operation.write();
             op.operands = operands;
+            op.successors = successors;
             op.attributes = attributes;
             op.location = Some(location);
         }
