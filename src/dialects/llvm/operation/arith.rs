@@ -122,11 +122,15 @@ fn check_operation_name(operation: &Ref<Operation>, expected: &'static str) -> M
 fn check_operand_kind(op_name: &'static str, ty: &Ref<Type>, kind: ArithKind) -> MlirResult<()> {
     let guard = ty.read();
     match kind {
-        ArithKind::Integer => if guard.data_ref::<IntegerType>().is_none() {
-            return Err(LlvmDialectError::ExpectedIntegerType { op: op_name, actual: guard.display() }.into());
+        ArithKind::Integer => {
+            if guard.data_ref::<IntegerType>().is_none() {
+                return Err(LlvmDialectError::ExpectedIntegerType { op: op_name, actual: guard.display() }.into());
+            }
         }
-        ArithKind::Float => if guard.data_ref::<F32Type>().is_none() && guard.data_ref::<F64Type>().is_none() {
-            return Err(LlvmDialectError::ExpectedFloatType { op: op_name, actual: guard.display() }.into());
+        ArithKind::Float => {
+            if guard.data_ref::<F32Type>().is_none() && guard.data_ref::<F64Type>().is_none() {
+                return Err(LlvmDialectError::ExpectedFloatType { op: op_name, actual: guard.display() }.into());
+            }
         }
     }
     Ok(())

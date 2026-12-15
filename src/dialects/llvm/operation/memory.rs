@@ -118,7 +118,11 @@ impl StoreOp {
 impl Op for StoreOp {
     type Args = (Ref<Value>, Ref<Value>);
 
-    fn create_impl(context: &mut Context, (value, pointer): Self::Args, options: OperationBuilderOptions) -> MlirResult<Self> {
+    fn create_impl(
+        context: &mut Context,
+        (value, pointer): Self::Args,
+        options: OperationBuilderOptions,
+    ) -> MlirResult<Self> {
         check_pointer_operand(Self::NAME, &pointer)?;
 
         let operation = context
@@ -155,11 +159,7 @@ impl Op for StoreOp {
     }
 }
 
-pub fn store(
-    context: &mut Context,
-    value: impl IntoRef<Value>,
-    pointer: impl IntoRef<Value>,
-) -> MlirResult<StoreOp> {
+pub fn store(context: &mut Context, value: impl IntoRef<Value>, pointer: impl IntoRef<Value>) -> MlirResult<StoreOp> {
     <StoreOp as Op>::create(context, (value.into_ref(), pointer.into_ref()), ())
 }
 
@@ -167,59 +167,7 @@ pub fn store(
 //              Global Op
 // ====================================================================================== //
 
-/// 检查 global 的 initializer 是否存在且有类型，并且类型和 global_type 一致
-fn validate_global_initializer(
-    global_type: &Ref<Type>,
-    initializer: Option<&Ref<Attribute>>,
-) -> MlirResult<()> {
-    let Some(initializer) = initializer else {
-        return Ok(());
-    };
-    let guard = initializer.read();
-    let initializer_ty = guard.ty().ok_or(LlvmDialectError::GlobalInitializerRequiresType)?;
-    if !initializer_ty.read().eq(&global_type.read()) {
-        return Err(LlvmDialectError::GlobalInitializerTypeMismatch {
-            expected: global_type.read().display(),
-            actual: initializer_ty.read().display(),
-        }
-        .into());
-    }
-    Ok(())
-}
-
-/// 检查 constant 属性存在时必须是 unit
-fn validate_global_constant(operation: &Ref<Operation>, op_name: &'static str) -> MlirResult<()> {
-    let Some(attr) = operation.read().attributes.get("constant").cloned() else {
-        return Ok(());
-    };
-    if attr.read().data_ref::<UnitAttr>().is_none() {
-        return Err(LlvmDialectError::InvalidAttribute { op: op_name, attribute: "constant" }.into());
-    }
-    Ok(())
-}
-
-/// 读取 constant 标志，不存在时返回 false
-fn read_global_constant(operation: &Ref<Operation>) -> bool {
-    let Some(attr) = operation.read().attributes.get("constant").cloned() else {
-        return false;
-    };
-    attr.read().data_ref::<UnitAttr>().is_some()
-}
-
-/// 检查 addr_space 属性合法并返回地址空间编号，不存在时返回 0
-fn read_global_addr_space(operation: &Ref<Operation>, op_name: &'static str) -> MlirResult<u32> {
-    let Some(attr) = operation.read().attributes.get("addr_space").cloned() else {
-        return Ok(0);
-    };
-    let guard = attr.read();
-    let value = guard
-        .data_ref::<IntegerAttr>()
-        .map(|attr| attr.value)
-        .ok_or_else(|| LlvmDialectError::InvalidAttribute { op: op_name, attribute: "addr_space" })?;
-    u32::try_from(value)
-        .map_err(|_| LlvmDialectError::InvalidAttribute { op: op_name, attribute: "addr_space" }.into())
-}
-
+/// 定义全局变量本身
 pub struct GlobalOp {
     pub operation: Ref<Operation>,
 }
@@ -240,11 +188,20 @@ impl GlobalOp {
     }
 
     pub fn is_constant(&self) -> bool {
-        read_global_constant(&self.operation)
+        match self.operation.read().attributes.get("constant").cloned() {
+            // 获取 'constant' 属性，并且判断是不是 UnitAttr
+            Some(attr) => attr.read().data_ref::<UnitAttr>().is_some(),
+            None => false,
+        }
     }
 
     pub fn address_space(&self) -> u32 {
-        read_global_addr_space(&self.operation, Self::NAME).expect("validated addr_space")
+        Self::read_global_addr_space(&self.operation, Self::NAME).expect("validated addr_space")
+    }
+
+    pub fn addressof(&self, context: &mut Context) -> MlirResult<Ref<Value>> {
+        let ptr_ty = PointerType::get(context, self.address_space());
+        addressof(context, self.name(), ptr_ty)
     }
 }
 
@@ -256,11 +213,14 @@ impl Op for GlobalOp {
         (name, global_type, initializer, constant, addr_space): Self::Args,
         options: OperationBuilderOptions,
     ) -> MlirResult<Self> {
-        validate_global_initializer(&global_type, initializer.as_ref())?;
+        Self::validate_global_initializer(&global_type, initializer.as_ref())?;
 
+        // 构造 name 和 type 的属性
         let sym_name = context.attr_string(name);
         let type_attr = context.attr_type(global_type);
+        // 如果是 constant，给 attr 插入一个 Uint
         let constant_attr: Option<Ref<Attribute>> = if constant { Some(context.attr_unit()) } else { None };
+        // 根据 addr space 插入 int 属性或者 None
         let addr_space_attr: Option<Ref<Attribute>> = if addr_space == 0 {
             None
         } else {
@@ -274,6 +234,8 @@ impl Op for GlobalOp {
             .location(options.location)
             .attribute("sym_name", sym_name)
             .attribute("global_type", type_attr);
+    
+        // 插入 initializer、constant 和 addr_space 的属性
         if let Some(initializer) = initializer {
             builder = builder.attribute("initializer", initializer);
         }
@@ -308,14 +270,22 @@ impl Op for GlobalOp {
             return Err(LlvmDialectError::ResultCount { op: Self::NAME, expected: 0, actual: result_count }.into());
         }
 
-        validate_global_initializer(&global_type, initializer.as_ref())?;
-        validate_global_constant(&operation, Self::NAME)?;
-        let _ = read_global_addr_space(&operation, Self::NAME)?;
+        Self::validate_global_initializer(&global_type, initializer.as_ref())?;
+        Self::validate_global_constant(&operation, Self::NAME)?;
+        let _ = Self::read_global_addr_space(&operation, Self::NAME)?;
 
         Ok(Self { operation })
     }
 }
 
+/// 定义全局变量本身
+/// 
+/// ## Args
+/// - `name`: 全局变量的名字
+/// - `global_type`: 变量的类型
+/// - `initializer`: 是否有初始值，提供初始值，并且 attr 的类型必须和 global_type 一致
+/// - `constant`: 是否为常量
+/// - `addr_space`: 属于的地址空间
 pub fn global(
     context: &mut Context,
     name: impl Into<String>,
@@ -324,17 +294,59 @@ pub fn global(
     constant: bool,
     addr_space: u32,
 ) -> MlirResult<GlobalOp> {
-    <GlobalOp as Op>::create(
-        context,
-        (name.into(), global_type.into_ref(), initializer, constant, addr_space),
-        (),
-    )
+    <GlobalOp as Op>::create(context, (name.into(), global_type.into_ref(), initializer, constant, addr_space), ())
+}
+
+impl GlobalOp {
+    /// 检查 addr_space 属性合法并返回地址空间编号，不存在时返回 0
+    fn read_global_addr_space(operation: &Ref<Operation>, op_name: &'static str) -> MlirResult<u32> {    
+        match operation.read().attributes.get("addr_space").cloned() {
+            Some(attr) => {
+                let guard = attr.read();
+                let value = guard
+                    .data_ref::<IntegerAttr>()
+                    .map(|attr| attr.value)
+                    .ok_or_else(|| LlvmDialectError::InvalidAttribute { op: op_name, attribute: "addr_space" })?;
+                u32::try_from(value).map_err(|_| LlvmDialectError::InvalidAttribute { op: op_name, attribute: "addr_space" }.into())
+            }
+            None => Ok(0),
+        }
+    }
+
+    /// 检查 global 的 initializer 是否存在且有类型，并且类型和 global_type 一致
+    fn validate_global_initializer(global_type: &Ref<Type>, initializer: Option<&Ref<Attribute>>) -> MlirResult<()> {
+        let Some(initializer) = initializer else {
+            return Ok(());
+        };
+        let guard = initializer.read();
+        let initializer_ty = guard.ty().ok_or(LlvmDialectError::GlobalInitializerRequiresType)?;
+        if !initializer_ty.read().eq(&global_type.read()) {
+            return Err(LlvmDialectError::GlobalInitializerTypeMismatch {
+                expected: global_type.read().display(),
+                actual: initializer_ty.read().display(),
+            }
+            .into());
+        }
+        Ok(())
+    }
+
+    /// 检查 constant 属性存在时必须是 unit
+    fn validate_global_constant(operation: &Ref<Operation>, op_name: &'static str) -> MlirResult<()> {
+        let Some(attr) = operation.read().attributes.get("constant").cloned() else {
+            return Ok(());
+        };
+        if attr.read().data_ref::<UnitAttr>().is_none() {
+            return Err(LlvmDialectError::InvalidAttribute { op: op_name, attribute: "constant" }.into());
+        }
+        Ok(())
+    }
 }
 
 // ====================================================================================== //
 //              AddressOf Op
 // ====================================================================================== //
 
+/// 取得这个全局变量的地址，产生一个 pointer value
 pub struct AddressOfOp {
     pub operation: Ref<Operation>,
 }
@@ -382,11 +394,7 @@ impl Op for AddressOfOp {
         let (operand_count, result_count, result_ty) = {
             let op = operation.read();
             let _global_name = op.get_attr_symbol_ref("global_name")?;
-            let result_ty = if op.results.len() == 1 {
-                Some(op.results[0].read().ty.clone())
-            } else {
-                None
-            };
+            let result_ty = if op.results.len() == 1 { Some(op.results[0].read().ty.clone()) } else { None };
             (op.operands.len(), op.results.len(), result_ty)
         };
 
@@ -402,6 +410,8 @@ impl Op for AddressOfOp {
     }
 }
 
+/// - llvm.mlir.global：定义符号，0 results，返回 GlobalOp 作为定义句柄是正确的
+/// - llvm.mlir.addressof：产生地址，1 result，返回 Ref<Value> 是正确的
 pub fn addressof(
     context: &mut Context,
     global_name: impl Into<String>,
@@ -506,11 +516,7 @@ mod tests {
         let i32_ty = context.type_i32();
         let pointer = dummy_value(&mut context, &i32_ty);
 
-        let load = context
-            .operation_builder("llvm.load")
-            .operand(pointer.clone())
-            .result_type(i32_ty.clone())
-            .build();
+        let load = context.operation_builder("llvm.load").operand(pointer.clone()).result_type(i32_ty.clone()).build();
         let err = LoadOp::from_operation(load).err().expect("should reject");
         assert!(matches!(err, MlirError::Dialect("llvm", message) if message.contains("pointer")));
 
