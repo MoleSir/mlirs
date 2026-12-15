@@ -20,6 +20,14 @@ impl Context {
             attributes: BTreeMap::new(),
         }
     }
+
+    pub fn operation_builder_with<'a>(
+        &'a mut self,
+        name: impl Into<String>,
+        options: OperationBuilderOptions,
+    ) -> OperationBuilder<'a> {
+        self.operation_builder(name).insert_into(options.block).location(options.location)
+    }
 }
 
 #[allow(unused)]

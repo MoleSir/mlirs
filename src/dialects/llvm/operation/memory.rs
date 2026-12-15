@@ -1,27 +1,8 @@
 use crate::{
     IntoRef, MlirResult, Ref,
     dialects::llvm::{LlvmDialectError, PointerType},
-    ir::{Attribute, Context, IntegerAttr, Op, Operation, OperationBuilderOptions, Type, UnitAttr, Value},
+    ir::{Attribute, Context, IntegerAttr, IntegerType, Op, Operation, OperationBuilderOptions, Type, UnitAttr, Value},
 };
-
-/// 检查 operand 的类型是否是 LLVM pointer
-fn check_pointer_operand(op_name: &'static str, pointer: &Ref<Value>) -> MlirResult<()> {
-    let ty = pointer.read().ty.clone();
-    let guard = ty.read();
-    if guard.data_ref::<PointerType>().is_none() {
-        return Err(LlvmDialectError::ExpectedPointerType { op: op_name, actual: guard.display() }.into());
-    }
-    Ok(())
-}
-
-/// 检查 result 的类型是否是 LLVM pointer
-fn check_pointer_result(op_name: &'static str, ty: &Ref<Type>) -> MlirResult<()> {
-    let guard = ty.read();
-    if guard.data_ref::<PointerType>().is_none() {
-        return Err(LlvmDialectError::ExpectedPointerResult { op: op_name, actual: guard.display() }.into());
-    }
-    Ok(())
-}
 
 // ====================================================================================== //
 //              Load Op
@@ -234,7 +215,7 @@ impl Op for GlobalOp {
             .location(options.location)
             .attribute("sym_name", sym_name)
             .attribute("global_type", type_attr);
-    
+
         // 插入 initializer、constant 和 addr_space 的属性
         if let Some(initializer) = initializer {
             builder = builder.attribute("initializer", initializer);
@@ -279,7 +260,7 @@ impl Op for GlobalOp {
 }
 
 /// 定义全局变量本身
-/// 
+///
 /// ## Args
 /// - `name`: 全局变量的名字
 /// - `global_type`: 变量的类型
@@ -299,7 +280,7 @@ pub fn global(
 
 impl GlobalOp {
     /// 检查 addr_space 属性合法并返回地址空间编号，不存在时返回 0
-    fn read_global_addr_space(operation: &Ref<Operation>, op_name: &'static str) -> MlirResult<u32> {    
+    fn read_global_addr_space(operation: &Ref<Operation>, op_name: &'static str) -> MlirResult<u32> {
         match operation.read().attributes.get("addr_space").cloned() {
             Some(attr) => {
                 let guard = attr.read();
@@ -307,7 +288,8 @@ impl GlobalOp {
                     .data_ref::<IntegerAttr>()
                     .map(|attr| attr.value)
                     .ok_or_else(|| LlvmDialectError::InvalidAttribute { op: op_name, attribute: "addr_space" })?;
-                u32::try_from(value).map_err(|_| LlvmDialectError::InvalidAttribute { op: op_name, attribute: "addr_space" }.into())
+                u32::try_from(value)
+                    .map_err(|_| LlvmDialectError::InvalidAttribute { op: op_name, attribute: "addr_space" }.into())
             }
             None => Ok(0),
         }
@@ -418,6 +400,276 @@ pub fn addressof(
     result_ty: impl IntoRef<Type>,
 ) -> MlirResult<Ref<Value>> {
     Ok(<AddressOfOp as Op>::create(context, (global_name.into(), result_ty.into_ref()), ())?.result())
+}
+
+// ====================================================================================== //
+//              Get Element Ptr
+// ====================================================================================== //
+
+pub struct GetElementPtrOp {
+    pub operation: Ref<Operation>,
+    pub pointer: Ref<Value>,
+    pub indices: Vec<Ref<Value>>,
+    pub element_type: Ref<Type>,
+    pub inbounds: bool,
+    pub result: Ref<Value>,
+}
+
+impl GetElementPtrOp {
+    pub const NAME: &'static str = "llvm.getelementptr";
+
+    pub fn pointer(&self) -> Ref<Value> {
+        self.pointer.clone()
+    }
+
+    pub fn indices(&self) -> &[Ref<Value>] {
+        &self.indices
+    }
+
+    pub fn element_type(&self) -> Ref<Type> {
+        self.element_type.clone()
+    }
+
+    pub fn is_inbounds(&self) -> bool {
+        self.inbounds
+    }
+
+    pub fn result(&self) -> Ref<Value> {
+        self.result.clone()
+    }
+}
+
+impl Op for GetElementPtrOp {
+    type Args = (Ref<Value>, Vec<Ref<Value>>, Ref<Type>, bool);
+
+    fn create_impl(
+        context: &mut Context,
+        (pointer, indices, element_type, inbounds): Self::Args,
+        options: OperationBuilderOptions,
+    ) -> MlirResult<Self> {
+        check_pointer_operand(Self::NAME, &pointer)?;
+        for index in &indices {
+            check_integer_operand(Self::NAME, index)?;
+        }
+
+        let pointer_ty = pointer.read().ty.clone();
+        let element_attr = context.attr_type(element_type.clone());
+        let inbounds_attr: Option<Ref<Attribute>> = if inbounds { Some(context.attr_unit()) } else { None };
+
+        let mut builder = context
+            .operation_builder_with(Self::NAME, options)
+            .operand(pointer.clone())
+            .operands(indices.clone())
+            .attribute("element_type", element_attr)
+            .result_type(pointer_ty);
+        if let Some(inbounds_attr) = inbounds_attr {
+            builder = builder.attribute("inbounds", inbounds_attr);
+        }
+
+        let operation = builder.build();
+        let result = operation.read().results[0].clone();
+
+        Ok(Self { operation, pointer, indices, element_type, inbounds, result })
+    }
+
+    fn from_operation(operation: Ref<Operation>) -> MlirResult<Self> {
+        let actual = operation.read().name.clone();
+        if actual != Self::NAME {
+            return Err(LlvmDialectError::UnexpectedOperation { expected: Self::NAME.to_string(), actual }.into());
+        }
+
+        let (operand_count, result_count, operands, result_ty, element_type, inbounds) = {
+            let op = operation.read();
+            let element_type = op.get_attr_type("element_type")?;
+            let inbounds = match op.attributes.get("inbounds") {
+                None => false,
+                Some(attr) => {
+                    if attr.read().data_ref::<UnitAttr>().is_none() {
+                        return Err(LlvmDialectError::InvalidAttribute { op: Self::NAME, attribute: "inbounds" }.into());
+                    }
+                    true
+                }
+            };
+            let result_ty = if op.results.len() == 1 { Some(op.results[0].read().ty.clone()) } else { None };
+            (op.operands.len(), op.results.len(), op.operands.clone(), result_ty, element_type, inbounds)
+        };
+
+        if operand_count == 0 {
+            return Err(LlvmDialectError::OperandCount { op: Self::NAME, expected: 1, actual: 0 }.into());
+        }
+        if result_count != 1 {
+            return Err(LlvmDialectError::ResultCount { op: Self::NAME, expected: 1, actual: result_count }.into());
+        }
+
+        let pointer = operands[0].clone();
+        check_pointer_operand(Self::NAME, &pointer)?;
+
+        let indices = operands[1..].to_vec();
+        for index in &indices {
+            check_integer_operand(Self::NAME, index)?;
+        }
+
+        let result_ty = result_ty.expect("result count checked");
+        check_pointer_result(Self::NAME, &result_ty)?;
+
+        let pointer_ty = pointer.read().ty.clone();
+        if !result_ty.read().eq(&pointer_ty.read()) {
+            return Err(LlvmDialectError::ResultTypeMismatch {
+                op: Self::NAME,
+                expected: pointer_ty.read().display(),
+                actual: result_ty.read().display(),
+            }
+            .into());
+        }
+
+        let result = operation.read().results[0].clone();
+
+        Ok(Self { operation, pointer, indices, element_type, inbounds, result })
+    }
+}
+
+pub fn getelementptr<I>(
+    context: &mut Context,
+    pointer: impl IntoRef<Value>,
+    indices: I,
+    element_type: impl IntoRef<Type>,
+    inbounds: bool,
+) -> MlirResult<Ref<Value>>
+where
+    I: IntoIterator,
+    I::Item: IntoRef<Value>,
+{
+    let pointer = pointer.into_ref();
+    let indices = indices.into_iter().map(|i| i.into_ref()).collect();
+    let element_type = element_type.into_ref();
+    Ok(GetElementPtrOp::create(context, (pointer, indices, element_type, inbounds), ())?.result())
+}
+
+// ====================================================================================== //
+//              Alloca
+// ====================================================================================== //
+
+pub struct AllocaOp {
+    pub operation: Ref<Operation>,
+    pub count: Ref<Value>,
+    pub element_type: Ref<Type>,
+    pub result: Ref<Value>,
+}
+
+impl AllocaOp {
+    pub const NAME: &'static str = "llvm.alloca";
+
+    pub fn count(&self) -> Ref<Value> {
+        self.count.clone()
+    }
+
+    pub fn element_type(&self) -> Ref<Type> {
+        self.element_type.clone()
+    }
+
+    /// Allocate ptr value
+    pub fn result(&self) -> Ref<Value> {
+        self.result.clone()
+    }
+}
+
+impl Op for AllocaOp {
+    type Args = (Ref<Value>, Ref<Type>, u32);
+
+    fn create_impl(
+        context: &mut Context,
+        (count, element_type, address_space): Self::Args,
+        options: OperationBuilderOptions,
+    ) -> MlirResult<Self> {
+        check_integer_operand(Self::NAME, &count)?;
+
+        let result_type = PointerType::get(context, address_space);
+        let element_attr = context.attr_type(element_type.clone());
+
+        let operation = context
+            .operation_builder_with(Self::NAME, options)
+            .operand(count.clone())
+            .attribute("element_type", element_attr)
+            .result_type(result_type.clone())
+            .build();
+        let result = operation.read().results[0].clone();
+
+        Ok(Self { operation, count, element_type, result })
+    }
+
+    fn from_operation(operation: Ref<Operation>) -> MlirResult<Self> {
+        let actual = operation.read().name.clone();
+        if actual != Self::NAME {
+            return Err(LlvmDialectError::UnexpectedOperation { expected: Self::NAME.to_string(), actual }.into());
+        }
+
+        let (operand_count, result_count, count, result_ty, element_type) = {
+            let op = operation.read();
+            let element_type = op.get_attr_type("element_type")?;
+            let count = op.operands.first().cloned();
+            let result_ty = if op.results.len() == 1 { Some(op.results[0].read().ty.clone()) } else { None };
+            (op.operands.len(), op.results.len(), count, result_ty, element_type)
+        };
+
+        if operand_count != 1 {
+            return Err(LlvmDialectError::OperandCount { op: Self::NAME, expected: 1, actual: operand_count }.into());
+        }
+        if result_count != 1 {
+            return Err(LlvmDialectError::ResultCount { op: Self::NAME, expected: 1, actual: result_count }.into());
+        }
+
+        let count = count.expect("operand count checked");
+        check_integer_operand(Self::NAME, &count)?;
+        let result_ty = result_ty.expect("result count checked");
+        check_pointer_result(Self::NAME, &result_ty)?;
+        let result = operation.read().results[0].clone();
+
+        Ok(Self { operation, count, element_type, result })
+    }
+}
+
+pub fn alloca(
+    context: &mut Context,
+    count: impl IntoRef<Value>,
+    element_type: impl IntoRef<Type>,
+    address_space: u32,
+) -> MlirResult<Ref<Value>> {
+    let count = count.into_ref();
+    let element_type = element_type.into_ref();
+    Ok(AllocaOp::create(context, (count, element_type, address_space), ())?.result())
+}
+
+// ====================================================================================== //
+//              Function
+// ====================================================================================== //
+
+/// 检查 operand 的类型是否是 LLVM pointer
+fn check_pointer_operand(op_name: &'static str, pointer: &Ref<Value>) -> MlirResult<()> {
+    let ty = pointer.read().ty.clone();
+    let guard = ty.read();
+    if guard.data_ref::<PointerType>().is_none() {
+        return Err(LlvmDialectError::ExpectedPointerType { op: op_name, actual: guard.display() }.into());
+    }
+    Ok(())
+}
+
+/// 检查 result 的类型是否是 LLVM pointer
+fn check_pointer_result(op_name: &'static str, ty: &Ref<Type>) -> MlirResult<()> {
+    let guard = ty.read();
+    if guard.data_ref::<PointerType>().is_none() {
+        return Err(LlvmDialectError::ExpectedPointerResult { op: op_name, actual: guard.display() }.into());
+    }
+    Ok(())
+}
+
+/// 检查 operand 的类型是否是整数
+fn check_integer_operand(op_name: &'static str, operand: &Ref<Value>) -> MlirResult<()> {
+    let ty = operand.read().ty.clone();
+    let guard = ty.read();
+    if guard.data_ref::<IntegerType>().is_none() {
+        return Err(LlvmDialectError::ExpectedIntegerType { op: op_name, actual: guard.display() }.into());
+    }
+    Ok(())
 }
 
 // ====================================================================================== //
@@ -679,5 +931,242 @@ mod tests {
         assert_eq!(view.address_space(), 3);
         assert!(view.is_constant());
         assert_eq!(view.initializer().expect("initializer").read().display(), "7 : i32");
+    }
+
+    #[test]
+    fn builds_getelementptr() {
+        let mut context = Context::new();
+        let module = Module::create(&mut context);
+        let i32_ty = context.type_i32();
+        let i64_ty = context.type_i64();
+        let ptr_ty = PointerType::get(&mut context, 3);
+        let base = dummy_value(&mut context, &ptr_ty);
+        let index0 = dummy_value(&mut context, &i64_ty);
+        let index1 = dummy_value(&mut context, &i32_ty);
+        insertion_point!(context, module.body.clone());
+
+        let result = getelementptr(&mut context, &base, [&index0, &index1], i32_ty, true).expect("gep");
+
+        assert_eq!(result.read().ty.read().display(), "!llvm.ptr<3>");
+
+        let ops = module.body.read().operations.clone();
+        assert_eq!(ops.len(), 1);
+        {
+            let op = ops[0].read();
+            assert_eq!(op.name, "llvm.getelementptr");
+            assert_eq!(op.operands.len(), 3);
+            assert_eq!(op.results.len(), 1);
+            assert_eq!(op.attributes["element_type"].read().display(), "i32");
+            assert_eq!(op.attributes["inbounds"].read().display(), "unit");
+        }
+
+        let view = GetElementPtrOp::from_operation(ops[0].clone()).expect("gep view");
+        assert!(view.pointer() == base);
+        assert_eq!(view.indices().len(), 2);
+        assert!(view.indices()[0] == index0);
+        assert!(view.indices()[1] == index1);
+        assert_eq!(view.element_type().read().display(), "i32");
+        assert!(view.is_inbounds());
+        assert!(view.result() == result);
+
+        let rendered = module.to_string();
+        assert!(rendered.contains("\"llvm.getelementptr\""));
+        assert!(rendered.contains("!llvm.ptr<3>"));
+    }
+
+    #[test]
+    fn getelementptr_without_inbounds_omits_attribute() {
+        let mut context = Context::new();
+        let module = Module::create(&mut context);
+        let i32_ty = context.type_i32();
+        let ptr_ty = PointerType::get(&mut context, 0);
+        let base = dummy_value(&mut context, &ptr_ty);
+        let index = dummy_value(&mut context, &i32_ty);
+        insertion_point!(context, module.body.clone());
+
+        let _ = getelementptr(&mut context, &base, [&index], i32_ty, false).expect("gep");
+
+        let ops = module.body.read().operations.clone();
+        {
+            let op = ops[0].read();
+            assert!(!op.attributes.contains_key("inbounds"));
+        }
+        let view = GetElementPtrOp::from_operation(ops[0].clone()).expect("gep view");
+        assert!(!view.is_inbounds());
+        assert_eq!(view.indices().len(), 1);
+    }
+
+    #[test]
+    fn getelementptr_rejects_bad_operands() {
+        let mut context = Context::new();
+        let module = Module::create(&mut context);
+        let i32_ty = context.type_i32();
+        let f32_ty = context.type_f32();
+        let ptr_ty = PointerType::get(&mut context, 0);
+        let not_pointer = dummy_value(&mut context, &i32_ty);
+        let pointer = dummy_value(&mut context, &ptr_ty);
+        let index = dummy_value(&mut context, &i32_ty);
+        let bad_index = dummy_value(&mut context, &f32_ty);
+        insertion_point!(context, module.body.clone());
+
+        let err = getelementptr(&mut context, &not_pointer, [&index], i32_ty.clone(), false)
+            .err()
+            .expect("should reject");
+        assert!(matches!(err, MlirError::Dialect("llvm", message) if message.contains("pointer")));
+
+        let err = getelementptr(&mut context, &pointer, [&bad_index], i32_ty, false).err().expect("should reject");
+        assert!(matches!(err, MlirError::Dialect("llvm", message) if message.contains("integer")));
+    }
+
+    #[test]
+    fn getelementptr_from_operation_validates_shape_and_types() {
+        let mut context = Context::new();
+        let i32_ty = context.type_i32();
+        let ptr3_ty = PointerType::get(&mut context, 3);
+        let ptr0_ty = PointerType::get(&mut context, 0);
+        let base = dummy_value(&mut context, &ptr3_ty);
+        let index = dummy_value(&mut context, &i32_ty);
+        let element_type = context.attr_type(i32_ty.clone());
+
+        let missing_element = context
+            .operation_builder("llvm.getelementptr")
+            .operand(base.clone())
+            .operand(index.clone())
+            .result_type(ptr3_ty.clone())
+            .build();
+        let err = GetElementPtrOp::from_operation(missing_element).err().expect("should reject");
+        assert!(matches!(err, MlirError::AttrNotFound(name) if name == "element_type"));
+
+        let bad_inbounds = context.attr_bool(true);
+        let operation = context
+            .operation_builder("llvm.getelementptr")
+            .operand(base.clone())
+            .operand(index.clone())
+            .attribute("element_type", element_type.clone())
+            .attribute("inbounds", bad_inbounds)
+            .result_type(ptr3_ty.clone())
+            .build();
+        let err = GetElementPtrOp::from_operation(operation).err().expect("should reject");
+        assert!(matches!(err, MlirError::Dialect("llvm", message) if message.contains("inbounds")));
+
+        let operation = context
+            .operation_builder("llvm.getelementptr")
+            .operand(base)
+            .operand(index)
+            .attribute("element_type", element_type.clone())
+            .result_type(ptr0_ty)
+            .build();
+        let err = GetElementPtrOp::from_operation(operation).err().expect("should reject");
+        assert!(matches!(err, MlirError::Dialect("llvm", message) if message.contains("does not match")));
+
+        let no_operand =
+            context.operation_builder("llvm.getelementptr").attribute("element_type", element_type).build();
+        let err = GetElementPtrOp::from_operation(no_operand).err().expect("should reject");
+        assert!(matches!(err, MlirError::Dialect("llvm", message) if message.contains("expects 1 operands")));
+    }
+
+    #[test]
+    fn builds_alloca() {
+        let mut context = Context::new();
+        let module = Module::create(&mut context);
+        let i32_ty = context.type_i32();
+        let i64_ty = context.type_i64();
+        let count = dummy_value(&mut context, &i64_ty);
+        insertion_point!(context, module.body.clone());
+
+        let result = alloca(&mut context, &count, i32_ty, 5).expect("alloca");
+
+        assert_eq!(result.read().ty.read().display(), "!llvm.ptr<5>");
+
+        let ops = module.body.read().operations.clone();
+        assert_eq!(ops.len(), 1);
+        {
+            let op = ops[0].read();
+            assert_eq!(op.name, "llvm.alloca");
+            assert_eq!(op.operands.len(), 1);
+            assert_eq!(op.results.len(), 1);
+            assert_eq!(op.attributes["element_type"].read().display(), "i32");
+            assert!(op.operands[0] == count);
+        }
+
+        let view = AllocaOp::from_operation(ops[0].clone()).expect("alloca view");
+        assert!(view.count() == count);
+        assert_eq!(view.element_type().read().display(), "i32");
+        assert!(view.result() == result);
+
+        let rendered = module.to_string();
+        assert!(rendered.contains("\"llvm.alloca\""));
+        assert!(rendered.contains("!llvm.ptr<5>"));
+    }
+
+    #[test]
+    fn alloca_defaults_to_address_space_zero() {
+        let mut context = Context::new();
+        let module = Module::create(&mut context);
+        let i32_ty = context.type_i32();
+        let count = dummy_value(&mut context, &i32_ty);
+        insertion_point!(context, module.body.clone());
+
+        let result = alloca(&mut context, &count, i32_ty, 0).expect("alloca");
+
+        assert_eq!(result.read().ty.read().display(), "!llvm.ptr");
+        let ops = module.body.read().operations.clone();
+        let view = AllocaOp::from_operation(ops[0].clone()).expect("alloca view");
+        assert_eq!(view.element_type().read().display(), "i32");
+    }
+
+    #[test]
+    fn alloca_rejects_bad_count() {
+        let mut context = Context::new();
+        let module = Module::create(&mut context);
+        let f32_ty = context.type_f32();
+        let i32_ty = context.type_i32();
+        let count = dummy_value(&mut context, &f32_ty);
+        insertion_point!(context, module.body.clone());
+
+        let err = alloca(&mut context, &count, i32_ty, 0).err().expect("should reject");
+        assert!(matches!(err, MlirError::Dialect("llvm", message) if message.contains("integer")));
+    }
+
+    #[test]
+    fn alloca_from_operation_validates_shape_and_types() {
+        let mut context = Context::new();
+        let i32_ty = context.type_i32();
+        let f32_ty = context.type_f32();
+        let count = dummy_value(&mut context, &i32_ty);
+        let bad_count = dummy_value(&mut context, &f32_ty);
+        let element_attr = context.attr_type(i32_ty.clone());
+        let ptr_ty = PointerType::get(&mut context, 0);
+
+        let missing_element =
+            context.operation_builder("llvm.alloca").operand(count.clone()).result_type(ptr_ty.clone()).build();
+        let err = AllocaOp::from_operation(missing_element).err().expect("should reject");
+        assert!(matches!(err, MlirError::AttrNotFound(name) if name == "element_type"));
+
+        let non_pointer = context
+            .operation_builder("llvm.alloca")
+            .operand(count.clone())
+            .attribute("element_type", element_attr.clone())
+            .result_type(i32_ty)
+            .build();
+        let err = AllocaOp::from_operation(non_pointer).err().expect("should reject");
+        assert!(matches!(err, MlirError::Dialect("llvm", message) if message.contains("pointer result")));
+
+        let non_integer_count = context
+            .operation_builder("llvm.alloca")
+            .operand(bad_count)
+            .attribute("element_type", element_attr.clone())
+            .result_type(ptr_ty.clone())
+            .build();
+        let err = AllocaOp::from_operation(non_integer_count).err().expect("should reject");
+        assert!(matches!(err, MlirError::Dialect("llvm", message) if message.contains("integer")));
+
+        let no_operand = context
+            .operation_builder("llvm.alloca")
+            .attribute("element_type", element_attr)
+            .result_type(ptr_ty)
+            .build();
+        let err = AllocaOp::from_operation(no_operand).err().expect("should reject");
+        assert!(matches!(err, MlirError::Dialect("llvm", message) if message.contains("expects 1 operands")));
     }
 }

@@ -46,6 +46,10 @@ impl Type {
         (&*self.data as &dyn Any).downcast_ref()
     }
 
+    pub fn is_type<T: TypeData>(&self) -> bool {
+        self.data_ref::<T>().is_some()
+    }
+
     pub fn eq(&self, other: &Type) -> bool {
         self.data.eq(other.data.as_ref())
     }

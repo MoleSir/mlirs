@@ -13,6 +13,7 @@
 - overflow(`#llvm.overflow<...>`)：`OverflowFlags`，支持 `nuw`、`nsw`；
 - fastmath(`#llvm.fastmath<...>`)：`FastMathFlags`，支持 `nnan`、`ninf`、`nsz`、`arcp`、`contract`、`afn`、`reassoc`、`fast`；
 - exact：unit 属性，用于 `udiv` / `sdiv` / `lshr` / `ashr`；
+- inbounds：可选 unit 属性，用于 `getelementptr`，表示地址计算不越界、不溢出的承诺；
 - predicate：字符串属性，用于 `icmp` / `fcmp`：
   - icmp：`eq`、`ne`、`slt`、`sle`、`sgt`、`sge`、`ult`、`ule`、`ugt`、`uge`
   - fcmp：`false`、`oeq`、`ogt`、`oge`、`olt`、`ole`、`one`、`ord`、`ueq`、`ugt`、`uge`、`ult`、`ule`、`une`、`uno`、`true`
@@ -65,7 +66,18 @@
   - 1 result，类型需显式指定（pointer 是 opaque 的）；
 - `llvm.store`：向 pointer 写入值，
   - operand 0 是 value，operand 1 是 pointer；
-  - 0 results。
+  - 0 results；
+- `llvm.getelementptr`：计算 pointer 偏移，不访问内存，
+  - operand 0 是 base pointer，其余 operands 是整数 index；
+  - 1 result，类型与 base pointer 一致（相同 address space）；
+  - "element_type" 属性是 TypeAttr，指定 index 作用的元素类型；
+  - "inbounds" 是可选 unit 属性，表示地址计算不越界、不溢出的承诺；
+  - pointer 是 opaque 的，所以 element_type 不能从 pointer 推出；
+- `llvm.alloca`：在当前函数栈上分配内存，产生 pointer value，
+  - operand 0 是元素数量 count，整数类型；
+  - 1 result，pointer 类型，地址空间由 address_space 决定；
+  - "element_type" 属性是 TypeAttr，指定每个元素的类型；
+  - 分配大小为 count * sizeof(element_type)，随函数返回释放。
 
 ### Global
 
