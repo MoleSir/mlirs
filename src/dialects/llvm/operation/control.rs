@@ -4,53 +4,6 @@ use crate::{
     ir::{Block, Context, IntegerType, Op, Operation, OperationBuilderOptions, Value},
 };
 
-/// 检查 operation 的 name
-fn check_operation_name(operation: &Ref<Operation>, expected: &'static str) -> MlirResult<()> {
-    let actual = operation.read().name.clone();
-    if actual != expected {
-        return Err(LlvmDialectError::UnexpectedOperation { expected: expected.to_string(), actual }.into());
-    }
-    Ok(())
-}
-
-/// 检查条件值的类型是否是 i1
-fn check_i1_condition(op_name: &'static str, condition: &Ref<Value>) -> MlirResult<()> {
-    let ty = condition.read().ty.clone();
-    let guard = ty.read();
-    if !guard.data_ref::<IntegerType>().is_some_and(|ty| ty.bits == 1) {
-        return Err(LlvmDialectError::ExpectedI1Condition { op: op_name, actual: guard.display() }.into());
-    }
-    Ok(())
-}
-
-/// 检查 branch 传入的 operands 数量和类型是否匹配目标 block 的参数
-fn check_block_operands(op_name: &'static str, dest: &Ref<Block>, operands: &[Ref<Value>]) -> MlirResult<()> {
-    let arguments = dest.read().arguments.clone();
-    if operands.len() != arguments.len() {
-        return Err(LlvmDialectError::BlockOperandCount {
-            op: op_name,
-            expected: arguments.len(),
-            actual: operands.len(),
-        }
-        .into());
-    }
-
-    for (index, (operand, argument)) in operands.iter().zip(arguments.iter()).enumerate() {
-        let operand_ty = operand.read().ty.clone();
-        let argument_ty = argument.read().ty.clone();
-        if !operand_ty.read().eq(&argument_ty.read()) {
-            return Err(LlvmDialectError::BlockOperandTypeMismatch {
-                op: op_name,
-                index,
-                expected: argument_ty.read().display(),
-                actual: operand_ty.read().display(),
-            }
-            .into());
-        }
-    }
-    Ok(())
-}
-
 // ====================================================================================== //
 //               Select Op
 // ====================================================================================== //
@@ -167,10 +120,10 @@ pub fn select(
     true_value: impl IntoRef<Value>,
     false_value: impl IntoRef<Value>,
 ) -> MlirResult<Ref<Value>> {
-    Ok(
-        <SelectOp as Op>::create(context, (condition.into_ref(), true_value.into_ref(), false_value.into_ref()), ())?
-            .result(),
-    )
+    let condition = condition.into_ref();
+    let true_value = true_value.into_ref();
+    let false_value = false_value.into_ref();
+    Ok(<SelectOp as Op>::create(context, (condition, true_value, false_value), ())?.result())
 }
 
 // ====================================================================================== //
@@ -201,7 +154,7 @@ impl Op for BrOp {
         (dest, operands): Self::Args,
         options: OperationBuilderOptions,
     ) -> MlirResult<Self> {
-        check_block_operands(Self::NAME, &dest, &operands)?;
+        Self::check_block_operands(Self::NAME, &dest, &operands)?;
 
         let operation = context.operation_builder_with(Self::NAME, options).operands(operands).successor(dest).build();
 
@@ -226,7 +179,7 @@ impl Op for BrOp {
         }
 
         let dest = successors.into_iter().next().expect("successor count checked");
-        check_block_operands(Self::NAME, &dest, &operands)?;
+        Self::check_block_operands(Self::NAME, &dest, &operands)?;
 
         Ok(Self { operation })
     }
@@ -239,6 +192,36 @@ where
 {
     let operands = operands.into_iter().map(|value| value.into_ref()).collect();
     <BrOp as Op>::create(context, (dest.into_ref(), operands), ())
+}
+
+impl BrOp {
+    /// 检查 branch 传入的 operands 数量和类型是否匹配目标 block 的参数
+    fn check_block_operands(op_name: &'static str, dest: &Ref<Block>, operands: &[Ref<Value>]) -> MlirResult<()> {
+        let arguments = dest.read().arguments.clone();
+        if operands.len() != arguments.len() {
+            return Err(LlvmDialectError::BlockOperandCount {
+                op: op_name,
+                expected: arguments.len(),
+                actual: operands.len(),
+            }
+            .into());
+        }
+
+        for (index, (operand, argument)) in operands.iter().zip(arguments.iter()).enumerate() {
+            let operand_ty = operand.read().ty.clone();
+            let argument_ty = argument.read().ty.clone();
+            if !operand_ty.read().eq(&argument_ty.read()) {
+                return Err(LlvmDialectError::BlockOperandTypeMismatch {
+                    op: op_name,
+                    index,
+                    expected: argument_ty.read().display(),
+                    actual: operand_ty.read().display(),
+                }
+                .into());
+            }
+        }
+        Ok(())
+    }
 }
 
 // ====================================================================================== //
@@ -318,6 +301,29 @@ pub fn cond_br(
     false_dest: impl IntoRef<Block>,
 ) -> MlirResult<CondBrOp> {
     <CondBrOp as Op>::create(context, (condition.into_ref(), true_dest.into_ref(), false_dest.into_ref()), ())
+}
+
+// ====================================================================================== //
+//               Functions
+// ====================================================================================== //
+
+/// 检查 operation 的 name
+fn check_operation_name(operation: &Ref<Operation>, expected: &'static str) -> MlirResult<()> {
+    let actual = operation.read().name.clone();
+    if actual != expected {
+        return Err(LlvmDialectError::UnexpectedOperation { expected: expected.to_string(), actual }.into());
+    }
+    Ok(())
+}
+
+/// 检查条件值的类型是否是 i1
+fn check_i1_condition(op_name: &'static str, condition: &Ref<Value>) -> MlirResult<()> {
+    let ty = condition.read().ty.clone();
+    let guard = ty.read();
+    if !guard.data_ref::<IntegerType>().is_some_and(|ty| ty.bits == 1) {
+        return Err(LlvmDialectError::ExpectedI1Condition { op: op_name, actual: guard.display() }.into());
+    }
+    Ok(())
 }
 
 // ====================================================================================== //
