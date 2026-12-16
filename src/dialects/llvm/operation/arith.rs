@@ -157,10 +157,7 @@ macro_rules! define_special_value_op {
             ) -> MlirResult<Self> {
                 $validate(Self::NAME, &result_ty)?;
 
-                let operation = context
-                    .operation_builder_with(Self::NAME, options)
-                    .result_type(result_ty)
-                    .build();
+                let operation = context.operation_builder_with(Self::NAME, options).result_type(result_ty).build();
 
                 Ok(Self { operation })
             }
@@ -175,11 +172,7 @@ macro_rules! define_special_value_op {
 
                 let (operand_count, result_count, result_ty) = {
                     let op = operation.read();
-                    (
-                        op.operands.len(),
-                        op.results.len(),
-                        op.results.first().map(|value| value.read().ty.clone()),
-                    )
+                    (op.operands.len(), op.results.len(), op.results.first().map(|value| value.read().ty.clone()))
                 };
 
                 if operand_count != 0 {
@@ -1375,8 +1368,9 @@ mod arithmetic_tests {
 mod special_value_tests {
     use super::*;
     use crate::{
-        MlirError, insertion_point,
+        MlirError,
         dialects::llvm::{ArrayType, PointerType, StructType, VoidType},
+        insertion_point,
         ir::{Context, Module},
     };
 

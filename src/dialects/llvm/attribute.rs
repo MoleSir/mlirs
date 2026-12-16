@@ -258,3 +258,126 @@ impl FCmpPredicate {
         })
     }
 }
+
+// ====================================================================================== //
+//               Atomic Ordering
+// ====================================================================================== //
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AtomicOrdering {
+    Unordered,
+    Monotonic,
+    Acquire,
+    Release,
+    AcqRel,
+    SeqCst,
+}
+
+impl AtomicOrdering {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Unordered => "unordered",
+            Self::Monotonic => "monotonic",
+            Self::Acquire => "acquire",
+            Self::Release => "release",
+            Self::AcqRel => "acq_rel",
+            Self::SeqCst => "seq_cst",
+        }
+    }
+
+    pub fn from_str(value: &str) -> Option<Self> {
+        Some(match value {
+            "unordered" => Self::Unordered,
+            "monotonic" => Self::Monotonic,
+            "acquire" => Self::Acquire,
+            "release" => Self::Release,
+            "acq_rel" => Self::AcqRel,
+            "seq_cst" => Self::SeqCst,
+            _ => return None,
+        })
+    }
+
+    pub fn get(context: &mut Context, ordering: Self) -> Ref<Attribute> {
+        let dialect = LlvmDialect::dialect(context);
+        context.intern_attr(dialect, ordering)
+    }
+}
+
+impl AttrData for AtomicOrdering {
+    fn display(&self) -> String {
+        format!("#llvm.ordering<{}>", self.as_str())
+    }
+
+    fn eq(&self, other: &dyn AttrData) -> bool {
+        (other as &dyn Any).downcast_ref::<Self>().is_some_and(|other| self == other)
+    }
+}
+
+// ====================================================================================== //
+//               Atomic Bin Op
+// ====================================================================================== //
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AtomicBinOp {
+    Xchg,
+    Add,
+    Sub,
+    And,
+    Nand,
+    Or,
+    Xor,
+    Max,
+    Min,
+    Umax,
+    Umin,
+}
+
+impl AtomicBinOp {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Xchg => "xchg",
+            Self::Add => "add",
+            Self::Sub => "sub",
+            Self::And => "and",
+            Self::Nand => "nand",
+            Self::Or => "or",
+            Self::Xor => "xor",
+            Self::Max => "max",
+            Self::Min => "min",
+            Self::Umax => "umax",
+            Self::Umin => "umin",
+        }
+    }
+
+    pub fn from_str(value: &str) -> Option<Self> {
+        Some(match value {
+            "xchg" => Self::Xchg,
+            "add" => Self::Add,
+            "sub" => Self::Sub,
+            "and" => Self::And,
+            "nand" => Self::Nand,
+            "or" => Self::Or,
+            "xor" => Self::Xor,
+            "max" => Self::Max,
+            "min" => Self::Min,
+            "umax" => Self::Umax,
+            "umin" => Self::Umin,
+            _ => return None,
+        })
+    }
+
+    pub fn get(context: &mut Context, binop: Self) -> Ref<Attribute> {
+        let dialect = LlvmDialect::dialect(context);
+        context.intern_attr(dialect, binop)
+    }
+}
+
+impl AttrData for AtomicBinOp {
+    fn display(&self) -> String {
+        format!("#llvm.atomic_binop<{}>", self.as_str())
+    }
+
+    fn eq(&self, other: &dyn AttrData) -> bool {
+        (other as &dyn Any).downcast_ref::<Self>().is_some_and(|other| self == other)
+    }
+}

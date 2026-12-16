@@ -115,6 +115,18 @@ pub enum LlvmDialectError {
 
     #[error("{op} result type must be aggregate, got {actual}")]
     ExpectedAggregateResult { op: &'static str, actual: String },
+
+    #[error("{op} has invalid atomic ordering `{ordering}`")]
+    InvalidAtomicOrdering { op: &'static str, ordering: String },
+
+    #[error("{op} has invalid atomic binop `{binop}`")]
+    InvalidAtomicBinOp { op: &'static str, binop: String },
+
+    #[error("{op} has invalid cmpxchg ordering: success `{success}`, failure `{failure}`")]
+    InvalidCmpxchgOrdering { op: &'static str, success: String, failure: String },
+
+    #[error("{op} result type must be !llvm.struct<({expected}, i1)>, got {actual}")]
+    ExpectedCmpxchgResult { op: &'static str, expected: String, actual: String },
 }
 
 impl From<LlvmDialectError> for MlirError {

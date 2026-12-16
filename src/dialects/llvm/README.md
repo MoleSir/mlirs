@@ -14,6 +14,8 @@
 - fastmath(`#llvm.fastmath<...>`)：`FastMathFlags`，支持 `nnan`、`ninf`、`nsz`、`arcp`、`contract`、`afn`、`reassoc`、`fast`；
 - exact：unit 属性，用于 `udiv` / `sdiv` / `lshr` / `ashr`；
 - inbounds：可选 unit 属性，用于 `getelementptr`，表示地址计算不越界、不溢出的承诺；
+- ordering(`#llvm.ordering<...>`)：`AtomicOrdering`，支持 `unordered`、`monotonic`、`acquire`、`release`、`acq_rel`、`seq_cst`；
+- atomic_binop(`#llvm.atomic_binop<...>`)：`AtomicBinOp`，支持 `xchg`、`add`、`sub`、`and`、`nand`、`or`、`xor`、`max`、`min`、`umax`、`umin`；
 - predicate：字符串属性，用于 `icmp` / `fcmp`：
   - icmp：`eq`、`ne`、`slt`、`sle`、`sgt`、`sge`、`ult`、`ule`、`ugt`、`uge`
   - fcmp：`false`、`oeq`、`ogt`、`oge`、`olt`、`ole`、`one`、`ord`、`ueq`、`ugt`、`uge`、`ult`、`ule`、`une`、`uno`、`true`
@@ -144,6 +146,25 @@
   - 0 operands，1 result；
   - result 必须是 pointer 类型，需显式指定（例如 `!llvm.ptr<3>`）；
   - 可用 `GlobalOp::addressof` 根据 global 的地址空间自动构造 pointer 类型。
+
+### Atomic
+
+- `llvm.fence`：内存屏障，
+  - 0 operands，0 results；
+  - "ordering" 是 `#llvm.ordering<...>`，支持 `acquire` / `release` / `acq_rel` / `seq_cst`；
+- `llvm.atomicrmw`：原子读改写，
+  - operand 0 是 pointer，operand 1 是整数 value；
+  - 1 result，类型与 value 相同；
+  - "binop" 是 `#llvm.atomic_binop<...>`，支持 `xchg` / `add` / `sub` / `and` / `nand` / `or` / `xor` / `max` / `min` / `umax` / `umin`；
+  - "ordering" 是 `#llvm.ordering<...>`，支持 `monotonic` / `acquire` / `release` / `acq_rel` / `seq_cst`；
+  - 暂未支持 syncscope；
+- `llvm.cmpxchg`：原子比较交换，
+  - operands 依次是 pointer、expected、new_value；
+  - expected 和 new_value 类型相同且为整数类型；
+  - 1 result，类型为 `!llvm.struct<(T, i1)>`，表示旧值和是否成功；
+  - "success_ordering" 和 "failure_ordering" 都是 `#llvm.ordering<...>`；
+  - success 不能是 `unordered`；failure 只能是 `monotonic` / `acquire` / `seq_cst`，且不能强于 success；
+  - 暂未支持 syncscope。
 
 ### Inline Asm
 

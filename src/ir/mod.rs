@@ -291,6 +291,10 @@ impl Value {
         }
     }
 
+    pub fn ty(&self) -> Ref<Type> {
+        self.ty.clone()
+    }
+
     pub fn is_type<T: TypeData>(&self) -> bool {
         self.ty.read().is_type::<T>()
     }
