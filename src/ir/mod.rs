@@ -290,6 +290,10 @@ impl Value {
             self.used_operations.push(operation);
         }
     }
+
+    pub fn is_type<T: TypeData>(&self) -> bool {
+        self.ty.read().is_type::<T>()
+    }
 }
 
 // ====================================================================================== //

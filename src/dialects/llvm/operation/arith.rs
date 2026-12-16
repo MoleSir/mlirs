@@ -1,6 +1,9 @@
 use crate::{
     IntoRef, MlirResult, Ref,
-    dialects::llvm::{FCmpPredicate, FastMathFlags, ICmpPredicate, LlvmDialectError, OverflowFlags},
+    dialects::llvm::{
+        ArrayType, FCmpPredicate, FastMathFlags, FunctionType as LlvmFunctionType, ICmpPredicate, LlvmDialectError,
+        OverflowFlags, PointerType, StructType, VoidType,
+    },
     ir::{
         Attribute, Context, F32Type, F64Type, FloatAttr, IntegerAttr, IntegerType, Op, Operation,
         OperationBuilderOptions, StringAttr, Type, UnitAttr, Value,
@@ -98,6 +101,115 @@ pub fn constant_f64(context: &mut Context, ty: impl IntoRef<Type>, value: f64) -
     let attr = context.attr_float(value, ty);
     constant_attr(context, attr)
 }
+
+// ====================================================================================== //
+//              Special Value Ops
+// ====================================================================================== //
+
+/// 检查 undef/poison 的结果类型不能是 void 或函数类型
+fn validate_value_result(op_name: &'static str, result_ty: &Ref<Type>) -> MlirResult<()> {
+    let guard = result_ty.read();
+    if guard.is_type::<VoidType>() || guard.is_type::<LlvmFunctionType>() {
+        return Err(LlvmDialectError::InvalidResultType { op: op_name, actual: guard.display() }.into());
+    }
+    Ok(())
+}
+
+/// 检查 null 的结果类型必须是 pointer
+fn validate_null_result(op_name: &'static str, result_ty: &Ref<Type>) -> MlirResult<()> {
+    let guard = result_ty.read();
+    if !guard.is_type::<PointerType>() {
+        return Err(LlvmDialectError::ExpectedPointerResult { op: op_name, actual: guard.display() }.into());
+    }
+    Ok(())
+}
+
+/// 检查 zero 的结果类型必须是 struct 或 array
+fn validate_zero_result(op_name: &'static str, result_ty: &Ref<Type>) -> MlirResult<()> {
+    let guard = result_ty.read();
+    if !guard.is_type::<StructType>() && !guard.is_type::<ArrayType>() {
+        return Err(LlvmDialectError::ExpectedAggregateResult { op: op_name, actual: guard.display() }.into());
+    }
+    Ok(())
+}
+
+macro_rules! define_special_value_op {
+    ($struct_name:ident, $name:literal, $fn_name:ident, $validate:ident) => {
+        pub struct $struct_name {
+            pub operation: Ref<Operation>,
+        }
+
+        impl $struct_name {
+            pub const NAME: &'static str = $name;
+
+            pub fn result(&self) -> Ref<Value> {
+                self.operation.read().results[0].clone()
+            }
+        }
+
+        impl Op for $struct_name {
+            type Args = Ref<Type>;
+
+            fn create_impl(
+                context: &mut Context,
+                result_ty: Self::Args,
+                options: OperationBuilderOptions,
+            ) -> MlirResult<Self> {
+                $validate(Self::NAME, &result_ty)?;
+
+                let operation = context
+                    .operation_builder_with(Self::NAME, options)
+                    .result_type(result_ty)
+                    .build();
+
+                Ok(Self { operation })
+            }
+
+            fn from_operation(operation: Ref<Operation>) -> MlirResult<Self> {
+                let actual = operation.read().name.clone();
+                if actual != Self::NAME {
+                    return Err(
+                        LlvmDialectError::UnexpectedOperation { expected: Self::NAME.to_string(), actual }.into()
+                    );
+                }
+
+                let (operand_count, result_count, result_ty) = {
+                    let op = operation.read();
+                    (
+                        op.operands.len(),
+                        op.results.len(),
+                        op.results.first().map(|value| value.read().ty.clone()),
+                    )
+                };
+
+                if operand_count != 0 {
+                    return Err(
+                        LlvmDialectError::OperandCount { op: Self::NAME, expected: 0, actual: operand_count }.into()
+                    );
+                }
+                if result_count != 1 {
+                    return Err(
+                        LlvmDialectError::ResultCount { op: Self::NAME, expected: 1, actual: result_count }.into()
+                    );
+                }
+
+                let result_ty = result_ty.expect("result count checked");
+                $validate(Self::NAME, &result_ty)?;
+
+                Ok(Self { operation })
+            }
+        }
+
+        pub fn $fn_name(context: &mut Context, result_ty: impl IntoRef<Type>) -> MlirResult<Ref<Value>> {
+            Ok(<$struct_name as Op>::create(context, result_ty.into_ref(), ())?.result())
+        }
+    };
+}
+
+define_special_value_op!(UndefOp, "llvm.mlir.undef", undef, validate_value_result);
+define_special_value_op!(PoisonOp, "llvm.mlir.poison", poison, validate_value_result);
+define_special_value_op!(NullOp, "llvm.mlir.null", null, validate_null_result);
+define_special_value_op!(ZeroOp, "llvm.mlir.zero", zero, validate_zero_result);
 
 // ====================================================================================== //
 //               Arithmetic Helpers
@@ -1256,5 +1368,108 @@ mod arithmetic_tests {
             .build();
         let err = ICmpOp::from_operation(operation).err().expect("should reject");
         assert!(matches!(err, MlirError::Dialect("llvm", message) if message.contains("bad")));
+    }
+}
+
+#[cfg(test)]
+mod special_value_tests {
+    use super::*;
+    use crate::{
+        MlirError, insertion_point,
+        dialects::llvm::{ArrayType, PointerType, StructType, VoidType},
+        ir::{Context, Module},
+    };
+
+    #[test]
+    fn builds_special_value_ops() {
+        let mut context = Context::new();
+        let module = Module::create(&mut context);
+        let i32_ty = context.type_i32();
+        let f32_ty = context.type_f32();
+        let ptr_ty = PointerType::get(&mut context, 3);
+        let struct_ty = StructType::get(&mut context, [&i32_ty, &f32_ty], false);
+        let array_ty = ArrayType::get(&mut context, i32_ty.clone(), 4);
+        insertion_point!(context, module.body.clone());
+
+        let undef_value = undef(&mut context, i32_ty.clone()).expect("undef");
+        let poison_value = poison(&mut context, f32_ty).expect("poison");
+        let null_value = null(&mut context, ptr_ty).expect("null");
+        let zero_value = zero(&mut context, struct_ty).expect("zero struct");
+        let zero_array = zero(&mut context, array_ty).expect("zero array");
+
+        assert_eq!(undef_value.read().ty.read().display(), "i32");
+        assert_eq!(poison_value.read().ty.read().display(), "f32");
+        assert_eq!(null_value.read().ty.read().display(), "!llvm.ptr<3>");
+        assert_eq!(zero_value.read().ty.read().display(), "!llvm.struct<(i32, f32)>");
+        assert_eq!(zero_array.read().ty.read().display(), "!llvm.array<4 x i32>");
+
+        let ops = module.body.read().operations.clone();
+        let names: Vec<String> = ops.iter().map(|op| op.read().name.clone()).collect();
+        assert_eq!(
+            names,
+            ["llvm.mlir.undef", "llvm.mlir.poison", "llvm.mlir.null", "llvm.mlir.zero", "llvm.mlir.zero"]
+        );
+
+        let undef_view = UndefOp::from_operation(ops[0].clone()).expect("undef view");
+        assert!(undef_view.result() == undef_value);
+        let poison_view = PoisonOp::from_operation(ops[1].clone()).expect("poison view");
+        assert!(poison_view.result() == poison_value);
+        let null_view = NullOp::from_operation(ops[2].clone()).expect("null view");
+        assert!(null_view.result() == null_value);
+        let zero_view = ZeroOp::from_operation(ops[3].clone()).expect("zero view");
+        assert!(zero_view.result() == zero_value);
+
+        let rendered = module.to_string();
+        assert!(rendered.contains("\"llvm.mlir.undef\""));
+        assert!(rendered.contains("\"llvm.mlir.poison\""));
+        assert!(rendered.contains("\"llvm.mlir.null\""));
+        assert!(rendered.contains("\"llvm.mlir.zero\""));
+    }
+
+    #[test]
+    fn special_value_ops_validate_shape_and_result_type() {
+        let mut context = Context::new();
+        let module = Module::create(&mut context);
+        let i32_ty = context.type_i32();
+        let void_ty = VoidType::get(&mut context);
+        insertion_point!(context, module.body.clone());
+
+        let err = undef(&mut context, void_ty).err().expect("should reject");
+        assert!(matches!(err, MlirError::Dialect("llvm", message) if message.contains("void")));
+
+        let err = null(&mut context, i32_ty.clone()).err().expect("should reject");
+        assert!(matches!(err, MlirError::Dialect("llvm", message) if message.contains("pointer result")));
+
+        let err = zero(&mut context, i32_ty.clone()).err().expect("should reject");
+        assert!(matches!(err, MlirError::Dialect("llvm", message) if message.contains("aggregate")));
+
+        let value_op = context.operation_builder("test.value").result_type(i32_ty.clone()).build();
+        let value = value_op.read().results[0].clone();
+        let with_operand = context.operation_builder("llvm.mlir.undef").operand(value).result_type(i32_ty).build();
+        let err = UndefOp::from_operation(with_operand).err().expect("should reject");
+        assert!(matches!(err, MlirError::Dialect("llvm", message) if message.contains("expects 0 operands")));
+
+        let no_result = context.operation_builder("llvm.mlir.null").build();
+        let err = NullOp::from_operation(no_result).err().expect("should reject");
+        assert!(matches!(err, MlirError::Dialect("llvm", message) if message.contains("expects 1 results")));
+    }
+
+    #[test]
+    fn parses_generic_undef_and_poison() {
+        let src = r#""builtin.module"() ({
+  ^bb0:
+    %0 = "llvm.mlir.undef"() : () -> i32
+    %1 = "llvm.mlir.poison"() : () -> i32
+}) : () -> ()
+"#;
+
+        let mut context = Context::new();
+        let module = Module::parse(&mut context, src).expect("parse");
+        let ops = module.body.read().operations.clone();
+
+        let undef_view = UndefOp::from_operation(ops[0].clone()).expect("undef view");
+        assert_eq!(undef_view.result().read().ty.read().display(), "i32");
+        let poison_view = PoisonOp::from_operation(ops[1].clone()).expect("poison view");
+        assert_eq!(poison_view.result().read().ty.read().display(), "i32");
     }
 }

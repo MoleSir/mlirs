@@ -25,6 +25,14 @@ impl FuncOp {
             None => Err(LlvmDialectError::ArgumentIndexOutOfRange(index, total_len).into()),
         }
     }
+
+    /// 在函数体的 region 末尾追加一个新的空 block
+    pub fn add_block(&self, context: &mut Context) -> Ref<Block> {
+        let region = self.operation.read().get_region(0).expect("llvm.func always has region");
+        let block = context.alloc_block(region.clone());
+        region.write().blocks.push(block.clone());
+        block
+    }
 }
 
 impl Op for FuncOp {

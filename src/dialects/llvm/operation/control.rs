@@ -1,7 +1,9 @@
+use std::collections::BTreeSet;
+
 use crate::{
     IntoRef, MlirResult, Ref,
     dialects::llvm::LlvmDialectError,
-    ir::{Block, Context, IntegerType, Op, Operation, OperationBuilderOptions, Value},
+    ir::{Attribute, Block, Context, IntegerAttr, IntegerType, Op, Operation, OperationBuilderOptions, Type, Value},
 };
 
 // ====================================================================================== //
@@ -304,8 +306,210 @@ pub fn cond_br(
 }
 
 // ====================================================================================== //
+//               Unreachable
+// ====================================================================================== //
+
+pub struct UnreachableOp {
+    pub operation: Ref<Operation>,
+}
+
+impl UnreachableOp {
+    pub const NAME: &'static str = "llvm.unreachable";
+}
+
+impl Op for UnreachableOp {
+    type Args = ();
+
+    fn create_impl(context: &mut Context, _args: Self::Args, options: OperationBuilderOptions) -> MlirResult<Self> {
+        let operation = context.operation_builder_with(Self::NAME, options).build();
+        Ok(Self { operation })
+    }
+
+    fn from_operation(operation: Ref<Operation>) -> MlirResult<Self> {
+        check_operation_name(&operation, Self::NAME)?;
+
+        let (operand_count, result_count) = {
+            let op = operation.read();
+            (op.operands.len(), op.results.len())
+        };
+
+        if operand_count != 0 {
+            return Err(LlvmDialectError::OperandCount { op: Self::NAME, expected: 0, actual: operand_count }.into());
+        }
+        if result_count != 0 {
+            return Err(LlvmDialectError::ResultCount { op: Self::NAME, expected: 0, actual: result_count }.into());
+        }
+
+        Ok(Self { operation })
+    }
+}
+
+pub fn unreachable(context: &mut Context) -> MlirResult<UnreachableOp> {
+    <UnreachableOp as Op>::create(context, (), ())
+}
+
+// ====================================================================================== //
+//               Switch
+// ====================================================================================== //
+
+pub struct SwitchOp {
+    pub operation: Ref<Operation>,
+    pub condition: Ref<Value>,
+    pub default_dest: Ref<Block>,
+    pub cases: Vec<(i64, Ref<Block>)>,
+}
+
+impl SwitchOp {
+    pub const NAME: &'static str = "llvm.switch";
+
+    pub fn condition(&self) -> Ref<Value> {
+        self.condition.clone()
+    }
+
+    pub fn default_dest(&self) -> Ref<Block> {
+        self.default_dest.clone()
+    }
+
+    pub fn case_values(&self) -> Vec<i64> {
+        self.cases.iter().map(|(v, _)| *v).collect()
+    }
+
+    pub fn cases(&self) -> &[(i64, Ref<Block>)] {
+        &self.cases
+    }
+}
+
+impl Op for SwitchOp {
+    type Args = (Ref<Value>, Ref<Block>, Vec<(i64, Ref<Block>)>);
+
+    fn create_impl(
+        context: &mut Context,
+        (condition, default_dest, cases): Self::Args,
+        options: OperationBuilderOptions,
+    ) -> MlirResult<Self> {
+        check_integer_value(Self::NAME, &condition)?;
+
+        let case_values: Vec<i64> = cases.iter().map(|(value, _)| *value).collect();
+        check_unique_case_values(Self::NAME, &case_values)?;
+
+        let condition_ty = condition.read().ty.clone();
+        let case_attrs: Vec<Ref<Attribute>> =
+            cases.iter().map(|(value, _)| context.attr_integer(*value, condition_ty.clone())).collect();
+        let case_values_attr = context.attr_array(case_attrs);
+
+        let mut builder = context
+            .operation_builder_with(Self::NAME, options)
+            .operand(condition.clone())
+            .attribute("case_values", case_values_attr)
+            .successor(default_dest.clone());
+        for (_, dest) in &cases {
+            builder = builder.successor(dest.clone());
+        }
+
+        let operation = builder.build();
+        Ok(Self { operation, condition, default_dest, cases })
+    }
+
+    fn from_operation(operation: Ref<Operation>) -> MlirResult<Self> {
+        check_operation_name(&operation, Self::NAME)?;
+
+        let (operand_count, result_count, condition, successors) = {
+            let op = operation.read();
+            (op.operands.len(), op.results.len(), op.operands.first().cloned(), op.successors.clone())
+        };
+
+        if operand_count != 1 {
+            return Err(LlvmDialectError::OperandCount { op: Self::NAME, expected: 1, actual: operand_count }.into());
+        }
+        if result_count != 0 {
+            return Err(LlvmDialectError::ResultCount { op: Self::NAME, expected: 0, actual: result_count }.into());
+        }
+
+        let condition = condition.expect("operand count checked");
+        check_integer_value(Self::NAME, &condition)?;
+
+        if successors.is_empty() {
+            return Err(LlvmDialectError::MissingSuccessor { op: Self::NAME }.into());
+        }
+
+        let condition_ty = condition.read().ty.clone();
+        let case_values = parse_case_values(&operation, &condition_ty)?;
+        check_unique_case_values(Self::NAME, &case_values)?;
+
+        let expected_cases = successors.len() - 1;
+        if case_values.len() != expected_cases {
+            return Err(LlvmDialectError::SwitchCaseCount {
+                op: Self::NAME,
+                expected: expected_cases,
+                actual: case_values.len(),
+            }
+            .into());
+        }
+
+        let default_dest = successors[0].clone();
+        let cases = case_values.into_iter().zip(successors[1..].iter().cloned()).collect();
+
+        Ok(Self { operation, condition, default_dest, cases })
+    }
+}
+
+pub fn switch_(
+    context: &mut Context,
+    condition: impl IntoRef<Value>,
+    default_dest: impl IntoRef<Block>,
+    cases: Vec<(i64, Ref<Block>)>,
+) -> MlirResult<SwitchOp> {
+    <SwitchOp as Op>::create(context, (condition.into_ref(), default_dest.into_ref(), cases), ())
+}
+
+// ====================================================================================== //
 //               Functions
 // ====================================================================================== //
+
+/// 检查值是否是整数类型
+fn check_integer_value(op_name: &'static str, value: &Ref<Value>) -> MlirResult<()> {
+    let ty = value.read().ty.clone();
+    let guard = ty.read();
+    if guard.data_ref::<IntegerType>().is_none() {
+        return Err(LlvmDialectError::ExpectedIntegerType { op: op_name, actual: guard.display() }.into());
+    }
+    Ok(())
+}
+
+/// 检查 switch 的 case values 是否有重复
+fn check_unique_case_values(op_name: &'static str, values: &[i64]) -> MlirResult<()> {
+    let mut seen = BTreeSet::new();
+    for &value in values {
+        if !seen.insert(value) {
+            return Err(LlvmDialectError::DuplicateCaseValue { op: op_name, value }.into());
+        }
+    }
+    Ok(())
+}
+
+/// 读取 switch 的 case_values 属性并检查类型
+fn parse_case_values(operation: &Ref<Operation>, condition_ty: &Ref<Type>) -> MlirResult<Vec<i64>> {
+    let attrs = operation.read().get_attr_array("case_values")?;
+    let mut values = Vec::with_capacity(attrs.len());
+
+    for attr in attrs {
+        let guard = attr.read();
+        let Some(integer) = guard.data_ref::<IntegerAttr>() else {
+            return Err(LlvmDialectError::InvalidAttribute { op: SwitchOp::NAME, attribute: "case_values" }.into());
+        };
+        if !integer.ty.read().eq(&condition_ty.read()) {
+            return Err(LlvmDialectError::CaseValueTypeMismatch {
+                op: SwitchOp::NAME,
+                expected: condition_ty.read().display(),
+                actual: integer.ty.read().display(),
+            }
+            .into());
+        }
+        values.push(integer.value);
+    }
+
+    Ok(values)
+}
 
 /// 检查 operation 的 name
 fn check_operation_name(operation: &Ref<Operation>, expected: &'static str) -> MlirResult<()> {
@@ -334,7 +538,9 @@ fn check_i1_condition(op_name: &'static str, condition: &Ref<Value>) -> MlirResu
 mod tests {
     use super::*;
     use crate::{
-        MlirError, insertion_point,
+        MlirError,
+        dialects::llvm::{FunctionType as LlvmFunctionType, VoidType, func_op},
+        insertion_point,
         ir::{Context, Module, RegionKind, Type},
     };
 
@@ -515,5 +721,146 @@ mod tests {
             context.operation_builder("llvm.cond_br").operand(condition).successor(blocks[0].clone()).build();
         let err = CondBrOp::from_operation(operation).err().expect("should reject");
         assert!(matches!(err, MlirError::Dialect("llvm", message) if message.contains("2 successors")));
+    }
+
+    #[test]
+    fn builds_unreachable() {
+        let mut context = Context::new();
+        let module = Module::create(&mut context);
+        insertion_point!(context, module.body.clone());
+
+        let op = unreachable(&mut context).expect("unreachable");
+        let ops = module.body.read().operations.clone();
+        assert_eq!(ops.len(), 1);
+        {
+            let raw = ops[0].read();
+            assert_eq!(raw.name, "llvm.unreachable");
+            assert!(raw.operands.is_empty());
+            assert!(raw.results.is_empty());
+        }
+
+        let view = UnreachableOp::from_operation(ops[0].clone()).expect("unreachable view");
+        assert!(view.operation == op.operation);
+
+        let rendered = module.to_string();
+        assert!(rendered.contains("\"llvm.unreachable\""));
+    }
+
+    #[test]
+    fn unreachable_from_operation_rejects_operands_and_results() {
+        let mut context = Context::new();
+        let i32_ty = context.type_i32();
+        let value = dummy_value(&mut context, &i32_ty);
+
+        let with_operand = context.operation_builder("llvm.unreachable").operand(value).build();
+        let err = UnreachableOp::from_operation(with_operand).err().expect("should reject");
+        assert!(matches!(err, MlirError::Dialect("llvm", message) if message.contains("expects 0 operands")));
+
+        let with_result = context.operation_builder("llvm.unreachable").result_type(i32_ty).build();
+        let err = UnreachableOp::from_operation(with_result).err().expect("should reject");
+        assert!(matches!(err, MlirError::Dialect("llvm", message) if message.contains("expects 0 results")));
+    }
+
+    #[test]
+    fn builds_switch_with_function_blocks() {
+        let mut context = Context::new();
+        let module = Module::create(&mut context);
+        let i32_ty = context.type_i32();
+        let void_ty = VoidType::get(&mut context);
+        let ftype = LlvmFunctionType::get(&mut context, &void_ty, Vec::<Ref<Type>>::new(), false);
+        insertion_point!(context, module.body.clone());
+
+        let function = func_op(&mut context, "switcher", ftype).expect("func");
+        let entry = function.body.clone();
+        let default_block = function.add_block(&mut context);
+        let case0_block = function.add_block(&mut context);
+        let case1_block = function.add_block(&mut context);
+
+        let condition = dummy_value(&mut context, &i32_ty);
+        {
+            insertion_point!(context, entry.clone());
+            let switch = switch_(
+                &mut context,
+                &condition,
+                &default_block,
+                vec![(0, case0_block.clone()), (1, case1_block.clone())],
+            )
+            .expect("switch");
+
+            let ops = entry.read().operations.clone();
+            assert_eq!(ops.len(), 1);
+            {
+                let op = ops[0].read();
+                assert_eq!(op.name, "llvm.switch");
+                assert_eq!(op.operands.len(), 1);
+                assert_eq!(op.successors.len(), 3);
+                assert!(op.successors[0] == default_block);
+                assert!(op.successors[1] == case0_block);
+                assert!(op.successors[2] == case1_block);
+                assert!(op.results.is_empty());
+                assert_eq!(op.attributes["case_values"].read().display(), "[0 : i32, 1 : i32]");
+            }
+
+            let view = SwitchOp::from_operation(ops[0].clone()).expect("switch view");
+            assert!(view.condition() == condition);
+            assert!(view.default_dest() == default_block);
+            assert_eq!(view.case_values(), vec![0, 1]);
+            assert_eq!(view.cases().len(), 2);
+            assert!(view.cases()[0].1 == case0_block);
+            assert!(view.cases()[1].1 == case1_block);
+            assert!(switch.operation == ops[0]);
+        }
+
+        let rendered = module.to_string();
+        assert!(rendered.contains("\"llvm.switch\""));
+        assert!(rendered.contains("case_values"));
+    }
+
+    #[test]
+    fn switch_validates_condition_cases_and_successors() {
+        let mut context = Context::new();
+        let module = Module::create(&mut context);
+        let i32_ty = context.type_i32();
+        let f32_ty = context.type_f32();
+        let bad_condition = dummy_value(&mut context, &f32_ty);
+        let condition = dummy_value(&mut context, &i32_ty);
+        let blocks = make_blocks(&mut context, 3);
+        insertion_point!(context, module.body.clone());
+
+        let err = switch_(&mut context, &bad_condition, &blocks[0], vec![]).err().expect("should reject");
+        assert!(matches!(err, MlirError::Dialect("llvm", message) if message.contains("integer")));
+
+        let err = switch_(&mut context, &condition, &blocks[0], vec![(0, blocks[1].clone()), (0, blocks[2].clone())])
+            .err()
+            .expect("should reject");
+        assert!(matches!(err, MlirError::Dialect("llvm", message) if message.contains("duplicate")));
+
+        let operation = context
+            .operation_builder("llvm.switch")
+            .operand(condition.clone())
+            .successors([blocks[0].clone(), blocks[1].clone()])
+            .build();
+        let err = SwitchOp::from_operation(operation).err().expect("should reject");
+        assert!(matches!(err, MlirError::AttrNotFound(name) if name == "case_values"));
+
+        let case_value = context.attr_integer(0, i32_ty.clone());
+        let case_values = context.attr_array(vec![case_value]);
+        let operation = context
+            .operation_builder("llvm.switch")
+            .operand(condition.clone())
+            .successors([blocks[0].clone(), blocks[1].clone(), blocks[2].clone()])
+            .attribute("case_values", case_values)
+            .build();
+        let err = SwitchOp::from_operation(operation).err().expect("should reject");
+        assert!(matches!(err, MlirError::Dialect("llvm", message) if message.contains("case_values count")));
+
+        let case_values = context.attr_array(vec![]);
+        let operation = context
+            .operation_builder("llvm.switch")
+            .operand(condition)
+            .attribute("case_values", case_values)
+            .build();
+        let err = SwitchOp::from_operation(operation).err().expect("should reject");
+        assert!(matches!(err, MlirError::Dialect("llvm", message) if message.contains("at least one successor")));
     }
 }

@@ -94,6 +94,27 @@ pub enum LlvmDialectError {
 
     #[error("{op} block operand {index} type mismatch: expected {expected}, got {actual}")]
     BlockOperandTypeMismatch { op: &'static str, index: usize, expected: String, actual: String },
+
+    #[error("{op} invalid cast from {from} to {to}: {reason}")]
+    InvalidCast { op: &'static str, from: String, to: String, reason: &'static str },
+
+    #[error("{op} expects at least one successor")]
+    MissingSuccessor { op: &'static str },
+
+    #[error("{op} case_values count {actual} does not match successor count {expected}")]
+    SwitchCaseCount { op: &'static str, expected: usize, actual: usize },
+
+    #[error("{op} has duplicate case value {value}")]
+    DuplicateCaseValue { op: &'static str, value: i64 },
+
+    #[error("{op} case value type {actual} does not match condition type {expected}")]
+    CaseValueTypeMismatch { op: &'static str, expected: String, actual: String },
+
+    #[error("{op} result type cannot be void or function, got {actual}")]
+    InvalidResultType { op: &'static str, actual: String },
+
+    #[error("{op} result type must be aggregate, got {actual}")]
+    ExpectedAggregateResult { op: &'static str, actual: String },
 }
 
 impl From<LlvmDialectError> for MlirError {

@@ -59,6 +59,35 @@
 - `llvm.icmp`：整数比较，2 operands，1 result（`i1`），"predicate" 是字符串谓词；
 - `llvm.fcmp`：浮点比较，2 operands，1 result（`i1`），"predicate" 是字符串谓词。
 
+### Special Values
+
+- `llvm.mlir.undef` / `llvm.mlir.poison`：产生未定义值 / poison 值，
+  - 0 operands，1 result；
+  - result 类型显式给出，不能是 void 或函数类型；
+- `llvm.mlir.null`：产生空指针，
+  - 0 operands，1 result；
+  - result 必须是 pointer 类型；
+- `llvm.mlir.zero`：产生聚合类型的零初始化值，
+  - 0 operands，1 result；
+  - result 必须是 struct 或 array。
+
+### Cast
+
+- 整数宽度：
+  - `llvm.zext` / `llvm.sext`：1 operand，1 result，整数类型，result 必须比 operand 宽；
+  - `llvm.trunc`：1 operand，1 result，整数类型，result 必须比 operand 窄；
+- 浮点与整数：
+  - `llvm.fptrunc`：f64 -> f32，result 必须比 operand 窄；
+  - `llvm.fpext`：f32 -> f64，result 必须比 operand 宽；
+  - `llvm.fptosi` / `llvm.fptoui`：浮点 -> 有符号/无符号整数；
+  - `llvm.sitofp` / `llvm.uitofp`：有符号/无符号整数 -> 浮点；
+- 指针：
+  - `llvm.ptrtoint`：pointer -> 整数；
+  - `llvm.inttoptr`：整数 -> pointer；
+  - `llvm.addrspacecast`：pointer 在不同 address space 间转换；
+- `llvm.bitcast`：同 bit 宽度的整数/浮点标量之间按位重解释；
+- 所有 cast op 都是 1 operand、1 result，result 类型显式给出。
+
 ### Control
 
 - `llvm.select`：按条件选择值，
@@ -73,7 +102,16 @@
   - operand 0 是 `i1` condition；
   - 2 successors，依次是 true dest、false dest；
   - 0 results；
-  - 目前不支持向 true/false block 传递 block 参数。
+  - 目前不支持向 true/false block 传递 block 参数；
+- `llvm.unreachable`：不可达终止，
+  - 0 operands，0 results；
+- `llvm.switch`：多路分支，
+  - operand 0 是整数 condition；
+  - successors[0] 是 default dest，其余是各 case dest；
+  - "case_values" 是数组属性，元素为 IntegerAttr，类型与 condition 一致；
+  - case values 数量等于 `successors.len() - 1`，且不能重复；
+  - 0 results；
+  - 目前不支持向目标 block 传参数。
 
 ### Memory
 
