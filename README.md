@@ -15,7 +15,7 @@ This crate is intended for learning and experimentation. It is not production-re
 - Ranked tensor and memref types, function types, integer/index/f32/f64 types, and affine maps.
 - `linalg.generic` with tensor results or memref destinations (including `operandSegmentSizes`).
 - Generic textual parser and printer for the supported subset.
-- Pass framework with `Pass`, `PassManager`, `RewritePattern`, `PatternRewriter`, and a `Canonicalizer`.
+- Rewrite framework with `ReplacePattern`, `ReplacePatternRewriter`, `LoweringPattern`, `LoweringPatternRewriter`, and a `Canonicalizer`.
 - `func_op!` procedural macro for building functions with a Rust-like body.
 
 ## Installation
@@ -80,7 +80,8 @@ cargo run --example 06-memref-linalg
 ```text
 src/ir/         core IR: context, types, attributes, operations, blocks, values
 src/dialects/   arith, func, scf, tensor, memref, linalg, math
-src/pass/       pass manager, rewrite patterns, canonicalizer
+src/rewrite/    replace patterns and lowering patterns
+src/pass/       pass manager and canonicalizer
 src/codegen/    func_op! procedural macro
 examples/       runnable examples
 ```

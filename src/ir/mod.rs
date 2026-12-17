@@ -37,6 +37,7 @@ pub struct Context {
     pub values: Vec<Own<Value>>,
 
     pub insertion_point: Option<Ref<Block>>,
+    pub insertion_anchor: Option<Ref<Operation>>,
 }
 
 impl Context {
@@ -51,6 +52,7 @@ impl Context {
             blocks: Vec::new(),
             values: Vec::new(),
             insertion_point: None,
+            insertion_anchor: None,
         };
         context.register_dialect(BuiltinDialect);
         context
@@ -62,6 +64,7 @@ impl Context {
 
     pub fn set_insertion_point(&mut self, block: Ref<Block>) {
         self.insertion_point = Some(block);
+        self.insertion_anchor = None;
     }
 
     pub fn insertion_point(&self) -> Option<Ref<Block>> {
@@ -70,6 +73,17 @@ impl Context {
 
     pub fn clear_insertion_point(&mut self) {
         self.insertion_point = None;
+        self.insertion_anchor = None;
+    }
+
+    pub fn set_insertion_before(&mut self, operation: Ref<Operation>) {
+        match operation.read().parent.clone() {
+            Some(parent) => {
+                self.insertion_point = Some(parent);
+                self.insertion_anchor = Some(operation);
+            }
+            None => self.clear_insertion_point(),
+        }
     }
 
     pub fn intern_type<T: TypeData>(&mut self, dialect: Ref<Dialect>, data: T) -> Ref<Type> {
@@ -166,7 +180,17 @@ impl Context {
     }
 
     pub(crate) fn link_operation(&self, operation: Ref<Operation>, block: Ref<Block>) {
-        block.write().operations.push(operation.clone());
+        let anchor_index = self.insertion_anchor.as_ref().and_then(|anchor| {
+            let parent = anchor.read().parent.clone();
+            parent
+                .filter(|parent| parent == &block)
+                .and_then(|_| block.read().operations.iter().position(|candidate| candidate == anchor))
+        });
+
+        match anchor_index {
+            Some(index) => block.write().operations.insert(index, operation.clone()),
+            None => block.write().operations.push(operation.clone()),
+        }
         operation.write().parent = Some(block);
     }
 
@@ -289,6 +313,10 @@ impl Value {
         if !self.used_operations.contains(&operation) {
             self.used_operations.push(operation);
         }
+    }
+
+    pub fn remove_used_operation(&mut self, operation: &Ref<Operation>) {
+        self.used_operations.retain(|user| user != operation);
     }
 
     pub fn ty(&self) -> Ref<Type> {

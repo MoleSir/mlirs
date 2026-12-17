@@ -36,18 +36,21 @@ pub struct InsertionPoint<'a> {
     pub(crate) context: &'a mut Context,
     pub(crate) point: Ref<Block>,
     pub(crate) previous: Option<Ref<Block>>,
+    pub(crate) previous_anchor: Option<Ref<Operation>>,
 }
 
 impl<'a> InsertionPoint<'a> {
     pub fn new(context: &'a mut Context, point: Ref<Block>) -> Self {
         let previous = context.insertion_point.replace(point.clone());
-        Self { context, point, previous }
+        let previous_anchor = context.insertion_anchor.take();
+        Self { context, point, previous, previous_anchor }
     }
 }
 
 impl Drop for InsertionPoint<'_> {
     fn drop(&mut self) {
         self.context.insertion_point = self.previous.take();
+        self.context.insertion_anchor = self.previous_anchor.take();
     }
 }
 

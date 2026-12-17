@@ -20,7 +20,11 @@ impl FenceOp {
 impl Op for FenceOp {
     type Args = AtomicOrdering;
 
-    fn create_impl(context: &mut Context, ordering: AtomicOrdering, options: OperationBuilderOptions) -> MlirResult<Self> {
+    fn create_impl(
+        context: &mut Context,
+        ordering: AtomicOrdering,
+        options: OperationBuilderOptions,
+    ) -> MlirResult<Self> {
         validate_fence_ordering(Self::NAME, ordering)?;
 
         let ordering_attr = AtomicOrdering::get(context, ordering);
@@ -278,13 +282,7 @@ pub fn cmpxchg(
 ) -> MlirResult<CmpxchgOp> {
     <CmpxchgOp as Op>::create(
         context,
-        (
-            pointer.into_ref(),
-            expected.into_ref(),
-            new_value.into_ref(),
-            success_ordering,
-            failure_ordering,
-        ),
+        (pointer.into_ref(), expected.into_ref(), new_value.into_ref(), success_ordering, failure_ordering),
         (),
     )
 }
@@ -319,11 +317,9 @@ fn validate_fence_ordering(op_name: &'static str, ordering: AtomicOrdering) -> M
         ordering,
         AtomicOrdering::Acquire | AtomicOrdering::Release | AtomicOrdering::AcqRel | AtomicOrdering::SeqCst
     ) {
-        return Err(LlvmDialectError::InvalidAtomicOrdering {
-            op: op_name,
-            ordering: ordering.as_str().to_string(),
-        }
-        .into());
+        return Err(
+            LlvmDialectError::InvalidAtomicOrdering { op: op_name, ordering: ordering.as_str().to_string() }.into()
+        );
     }
     Ok(())
 }
@@ -338,11 +334,9 @@ fn validate_rmw_ordering(op_name: &'static str, ordering: AtomicOrdering) -> Mli
             | AtomicOrdering::AcqRel
             | AtomicOrdering::SeqCst
     ) {
-        return Err(LlvmDialectError::InvalidAtomicOrdering {
-            op: op_name,
-            ordering: ordering.as_str().to_string(),
-        }
-        .into());
+        return Err(
+            LlvmDialectError::InvalidAtomicOrdering { op: op_name, ordering: ordering.as_str().to_string() }.into()
+        );
     }
     Ok(())
 }
@@ -416,12 +410,7 @@ fn check_cmpxchg_result(op_name: &'static str, expected_ty: &Ref<Type>, result_t
             && struct_ty.fields[1].read().data_ref::<IntegerType>().is_some_and(|ty| ty.bits == 1)
     });
     if !valid {
-        return Err(LlvmDialectError::ExpectedCmpxchgResult {
-            op: op_name,
-            expected,
-            actual: guard.display(),
-        }
-        .into());
+        return Err(LlvmDialectError::ExpectedCmpxchgResult { op: op_name, expected, actual: guard.display() }.into());
     }
     Ok(())
 }
@@ -513,8 +502,8 @@ mod tests {
         let value = dummy_value(&mut context, &i32_ty);
         insertion_point!(context, module.body.clone());
 
-        let op = atomicrmw(&mut context, &pointer, &value, AtomicBinOp::Add, AtomicOrdering::SeqCst)
-            .expect("atomicrmw");
+        let op =
+            atomicrmw(&mut context, &pointer, &value, AtomicBinOp::Add, AtomicOrdering::SeqCst).expect("atomicrmw");
 
         let ops = module.body.read().operations.clone();
         assert_eq!(ops.len(), 1);
@@ -593,15 +582,9 @@ mod tests {
         let new_value = dummy_value(&mut context, &i32_ty);
         insertion_point!(context, module.body.clone());
 
-        let op = cmpxchg(
-            &mut context,
-            &pointer,
-            &expected,
-            &new_value,
-            AtomicOrdering::SeqCst,
-            AtomicOrdering::Acquire,
-        )
-        .expect("cmpxchg");
+        let op =
+            cmpxchg(&mut context, &pointer, &expected, &new_value, AtomicOrdering::SeqCst, AtomicOrdering::Acquire)
+                .expect("cmpxchg");
 
         let ops = module.body.read().operations.clone();
         assert_eq!(ops.len(), 1);
@@ -670,51 +653,27 @@ mod tests {
         .expect("should reject");
         assert!(matches!(err, MlirError::Dialect("llvm", message) if message.contains("integer")));
 
-        let err = cmpxchg(
-            &mut context,
-            &pointer,
-            &expected,
-            &wide_value,
-            AtomicOrdering::SeqCst,
-            AtomicOrdering::Acquire,
-        )
-        .err()
-        .expect("should reject");
+        let err =
+            cmpxchg(&mut context, &pointer, &expected, &wide_value, AtomicOrdering::SeqCst, AtomicOrdering::Acquire)
+                .err()
+                .expect("should reject");
         assert!(matches!(err, MlirError::Dialect("llvm", message) if message.contains("same type")));
 
-        let err = cmpxchg(
-            &mut context,
-            &pointer,
-            &expected,
-            &other_value,
-            AtomicOrdering::Release,
-            AtomicOrdering::Acquire,
-        )
-        .err();
+        let err =
+            cmpxchg(&mut context, &pointer, &expected, &other_value, AtomicOrdering::Release, AtomicOrdering::Acquire)
+                .err();
         assert!(err.is_none());
 
-        let err = cmpxchg(
-            &mut context,
-            &pointer,
-            &expected,
-            &other_value,
-            AtomicOrdering::Monotonic,
-            AtomicOrdering::SeqCst,
-        )
-        .err()
-        .expect("should reject");
+        let err =
+            cmpxchg(&mut context, &pointer, &expected, &other_value, AtomicOrdering::Monotonic, AtomicOrdering::SeqCst)
+                .err()
+                .expect("should reject");
         assert!(matches!(err, MlirError::Dialect("llvm", message) if message.contains("ordering")));
 
-        let err = cmpxchg(
-            &mut context,
-            &pointer,
-            &expected,
-            &other_value,
-            AtomicOrdering::SeqCst,
-            AtomicOrdering::Release,
-        )
-        .err()
-        .expect("should reject");
+        let err =
+            cmpxchg(&mut context, &pointer, &expected, &other_value, AtomicOrdering::SeqCst, AtomicOrdering::Release)
+                .err()
+                .expect("should reject");
         assert!(matches!(err, MlirError::Dialect("llvm", message) if message.contains("ordering")));
     }
 

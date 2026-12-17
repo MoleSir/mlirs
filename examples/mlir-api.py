@@ -1,6 +1,6 @@
 from mlir.ir import AffineMap, AffineAddExpr, Block, Context, Module, Location, InsertionPoint, F32Type, RankedTensorType
 from mlir.dialects import func, arith, tensor, linalg
-from mlir.rewrite import RewritePatternSet
+from mlir.rewrite import RewritePatternSet, PatternRewriter, ConversionPatternRewriter, apply_partial_conversion
 from mlir.passmanager import PassManager
 d = AffineAddExpr.get_dim
 

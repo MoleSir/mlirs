@@ -2,7 +2,7 @@ use mlirs::dialects::arith::{AddFOp, MulFOp};
 use mlirs::dialects::{arith, func};
 use mlirs::ir::{Context, F32Type, Module, Op, Operation, ValueOwner};
 use mlirs::pass::PassManager;
-use mlirs::pass::rewriter::{PatternResult, PatternRewriter};
+use mlirs::rewrite::{PatternResult, ReplacePatternRewriter};
 use mlirs::{MlirResult, Ref, insertion_point};
 
 fn main() -> anyhow::Result<()> {
@@ -36,7 +36,7 @@ fn module1() -> anyhow::Result<()> {
 
     let mut pm = PassManager::new();
 
-    fn fold_add_zero(operation: Ref<Operation>, rewriter: &mut PatternRewriter<'_>) -> MlirResult<PatternResult> {
+    fn fold_add_zero(operation: Ref<Operation>, rewriter: &mut ReplacePatternRewriter<'_>) -> MlirResult<PatternResult> {
         let add_op = match AddFOp::from_operation(operation.clone()) {
             Ok(op) => op,
             Err(_) => return Ok(PatternResult::NoMatch),
@@ -58,7 +58,7 @@ fn module1() -> anyhow::Result<()> {
         }
     }
 
-    fn fold_mul_one(operation: Ref<Operation>, rewriter: &mut PatternRewriter<'_>) -> MlirResult<PatternResult> {
+    fn fold_mul_one(operation: Ref<Operation>, rewriter: &mut ReplacePatternRewriter<'_>) -> MlirResult<PatternResult> {
         let add_op = match MulFOp::from_operation(operation.clone()) {
             Ok(op) => op,
             Err(_) => return Ok(PatternResult::NoMatch),
@@ -80,8 +80,8 @@ fn module1() -> anyhow::Result<()> {
         }
     }
 
-    pm.add_rewrite_fn(fold_add_zero, 12);
-    pm.add_rewrite_fn(fold_mul_one, 12);
+    pm.add_replace_fn(fold_add_zero, 12);
+    pm.add_replace_fn(fold_mul_one, 12);
     pm.run(&mut context, module.operation.clone())?;
 
     println!("After: \n{}", module);

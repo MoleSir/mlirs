@@ -1,15 +1,49 @@
 use crate::{
     MlirResult, Ref,
     ir::{Context, Operation},
-    pass::rewriter::{FuncRewritePattern, PatternResult, PatternRewriter, RewritePass, RewritePattern},
+    rewrite::{
+        PatternResult, ReplaceFuncPattern, ReplacePattern, ReplacePatternRewriter, apply_replace_patterns,
+    },
 };
 pub mod canonicalize;
-pub mod rewriter;
 pub use canonicalize::Canonicalizer;
 
 pub trait Pass {
     fn run(&self, context: &mut Context, operation: Ref<Operation>) -> MlirResult<()>;
 }
+
+// ============================================================================ //
+//             ReplacePass
+// ============================================================================ //
+
+pub struct ReplacePass {
+    pub patterns: Vec<Box<dyn ReplacePattern>>,
+    pub max_rewrites: usize,
+}
+
+impl Pass for ReplacePass {
+    fn run(&self, context: &mut Context, operation: Ref<Operation>) -> MlirResult<()> {
+        self.apply_patterns(context, operation)
+    }
+}
+
+impl ReplacePass {
+    pub fn new(patterns: impl Into<Vec<Box<dyn ReplacePattern>>>, max_rewrites: usize) -> Self {
+        Self { patterns: patterns.into(), max_rewrites }
+    }
+
+    pub fn add_pattern(&mut self, pattern: impl ReplacePattern + 'static) {
+        self.patterns.push(Box::new(pattern));
+    }
+
+    pub fn apply_patterns(&self, context: &mut Context, operation: Ref<Operation>) -> MlirResult<()> {
+        apply_replace_patterns(context, operation, &self.patterns, self.max_rewrites)
+    }
+}
+
+// ============================================================================ //
+//             PassManager
+// ============================================================================ //
 
 #[derive(Default)]
 pub struct PassManager {
@@ -26,18 +60,22 @@ impl PassManager {
         self
     }
 
-    pub fn add_rewrite(&mut self, pattern: impl RewritePattern + 'static, max_rewrites: usize) -> &mut Self {
-        let mut pass = RewritePass::new(vec![], max_rewrites);
+    pub fn add_replace_pattern(
+        &mut self,
+        pattern: impl ReplacePattern + 'static,
+        max_rewrites: usize,
+    ) -> &mut Self {
+        let mut pass = ReplacePass::new(vec![], max_rewrites);
         pass.add_pattern(pattern);
         self.add_pass(pass)
     }
 
-    pub fn add_rewrite_fn<F>(&mut self, f: F, max_rewrites: usize) -> &mut Self
+    pub fn add_replace_fn<F>(&mut self, f: F, max_rewrites: usize) -> &mut Self
     where
-        F: FnMut(Ref<Operation>, &mut PatternRewriter<'_>) -> MlirResult<PatternResult> + 'static,
+        F: FnMut(Ref<Operation>, &mut ReplacePatternRewriter<'_>) -> MlirResult<PatternResult> + 'static,
     {
-        let pattern = FuncRewritePattern::new(f);
-        self.add_rewrite(pattern, max_rewrites)
+        let pattern = ReplaceFuncPattern::new(f);
+        self.add_replace_pattern(pattern, max_rewrites)
     }
 
     pub fn num_pass(&self) -> usize {

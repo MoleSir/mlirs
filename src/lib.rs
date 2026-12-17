@@ -1,6 +1,7 @@
 pub mod dialects;
 pub mod ir;
 pub mod pass;
+pub mod rewrite;
 
 mod error;
 mod own;

@@ -2,10 +2,8 @@ use crate::{
     MlirResult, Ref,
     dialects::arith::{AddFOp, AddIOp, ConstantOp, MulFOp, MulIOp, SubFOp, SubIOp},
     ir::{Context, FloatAttr, IntegerAttr, Op, Operation, Value, ValueOwner},
-    pass::{
-        Pass,
-        rewriter::{PatternResult, PatternRewriter, RewritePass, RewritePattern},
-    },
+    pass::{Pass, ReplacePass},
+    rewrite::{PatternResult, ReplacePattern, ReplacePatternRewriter},
 };
 
 // ============================================================================ //
@@ -41,11 +39,11 @@ fn is_integer_constant(value: &Ref<Value>, expected: i64) -> bool {
 
 struct AddFZero;
 
-impl RewritePattern for AddFZero {
+impl ReplacePattern for AddFZero {
     fn match_and_rewrite(
         &self,
         operation: Ref<Operation>,
-        rewriter: &mut PatternRewriter<'_>,
+        rewriter: &mut ReplacePatternRewriter<'_>,
     ) -> MlirResult<PatternResult> {
         let add = match AddFOp::from_operation(operation.clone()) {
             Ok(add) => add,
@@ -69,11 +67,11 @@ impl RewritePattern for AddFZero {
 
 struct AddIZero;
 
-impl RewritePattern for AddIZero {
+impl ReplacePattern for AddIZero {
     fn match_and_rewrite(
         &self,
         operation: Ref<Operation>,
-        rewriter: &mut PatternRewriter<'_>,
+        rewriter: &mut ReplacePatternRewriter<'_>,
     ) -> MlirResult<PatternResult> {
         let add = match AddIOp::from_operation(operation.clone()) {
             Ok(add) => add,
@@ -97,11 +95,11 @@ impl RewritePattern for AddIZero {
 
 struct SubFZero;
 
-impl RewritePattern for SubFZero {
+impl ReplacePattern for SubFZero {
     fn match_and_rewrite(
         &self,
         operation: Ref<Operation>,
-        rewriter: &mut PatternRewriter<'_>,
+        rewriter: &mut ReplacePatternRewriter<'_>,
     ) -> MlirResult<PatternResult> {
         let sub = match SubFOp::from_operation(operation.clone()) {
             Ok(sub) => sub,
@@ -118,11 +116,11 @@ impl RewritePattern for SubFZero {
 
 struct SubIZero;
 
-impl RewritePattern for SubIZero {
+impl ReplacePattern for SubIZero {
     fn match_and_rewrite(
         &self,
         operation: Ref<Operation>,
-        rewriter: &mut PatternRewriter<'_>,
+        rewriter: &mut ReplacePatternRewriter<'_>,
     ) -> MlirResult<PatternResult> {
         let sub = match SubIOp::from_operation(operation.clone()) {
             Ok(sub) => sub,
@@ -139,11 +137,11 @@ impl RewritePattern for SubIZero {
 
 struct MulFOne;
 
-impl RewritePattern for MulFOne {
+impl ReplacePattern for MulFOne {
     fn match_and_rewrite(
         &self,
         operation: Ref<Operation>,
-        rewriter: &mut PatternRewriter<'_>,
+        rewriter: &mut ReplacePatternRewriter<'_>,
     ) -> MlirResult<PatternResult> {
         let mul = match MulFOp::from_operation(operation.clone()) {
             Ok(mul) => mul,
@@ -167,11 +165,11 @@ impl RewritePattern for MulFOne {
 
 struct MulIOne;
 
-impl RewritePattern for MulIOne {
+impl ReplacePattern for MulIOne {
     fn match_and_rewrite(
         &self,
         operation: Ref<Operation>,
-        rewriter: &mut PatternRewriter<'_>,
+        rewriter: &mut ReplacePatternRewriter<'_>,
     ) -> MlirResult<PatternResult> {
         let mul = match MulIOp::from_operation(operation.clone()) {
             Ok(mul) => mul,
@@ -193,7 +191,7 @@ impl RewritePattern for MulIOne {
     }
 }
 
-fn default_patterns() -> Vec<Box<dyn RewritePattern>> {
+fn default_patterns() -> Vec<Box<dyn ReplacePattern>> {
     vec![
         Box::new(AddFZero),
         Box::new(AddIZero),
@@ -209,20 +207,20 @@ fn default_patterns() -> Vec<Box<dyn RewritePattern>> {
 // ============================================================================ //
 
 pub struct Canonicalizer {
-    rewrite_pass: RewritePass,
+    replace_pass: ReplacePass,
 }
 
 impl Canonicalizer {
-    pub fn new(patterns: Vec<Box<dyn RewritePattern>>) -> Self {
-        Self { rewrite_pass: RewritePass { patterns, max_rewrites: 1024 } }
+    pub fn new(patterns: Vec<Box<dyn ReplacePattern>>) -> Self {
+        Self { replace_pass: ReplacePass { patterns, max_rewrites: 1024 } }
     }
 
     pub fn with_default_patterns() -> Self {
         Self::new(default_patterns())
     }
 
-    pub fn add_pattern(&mut self, pattern: impl RewritePattern + 'static) -> &mut Self {
-        self.rewrite_pass.patterns.push(Box::new(pattern));
+    pub fn add_pattern(&mut self, pattern: impl ReplacePattern + 'static) -> &mut Self {
+        self.replace_pass.patterns.push(Box::new(pattern));
         self
     }
 }
@@ -235,7 +233,7 @@ impl Default for Canonicalizer {
 
 impl Pass for Canonicalizer {
     fn run(&self, context: &mut Context, operation: Ref<Operation>) -> MlirResult<()> {
-        self.rewrite_pass.run(context, operation)
+        self.replace_pass.run(context, operation)
     }
 }
 
